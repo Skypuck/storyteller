@@ -21,24 +21,46 @@ import {
 /** 扩展在 third-party 下的文件夹名（ST 按仓库地址末段生成；若不一致见注释）。 */
 const EXTENSION_DIR = 'third-party/storyteller';
 
-/** 挂载 settings.html：仅当酒馆提供了模板渲染 API 时执行，否则静默跳过。 */
+/**
+ * 挂载 settings.html（官方写法兜底）：模板函数从 getContext() 取（非裸全局），
+ * 渲染后 append 到 #extensions_settings2（官方文档确认的设置区容器）。
+ * 失败只打日志：独立设置浮窗（浮层 ⚙）是主设置入口，不受影响。
+ */
 async function mountSettingsPanel(): Promise<void> {
   try {
     if (typeof document === 'undefined') return;
     const g = globalThis as Record<string, unknown>;
-    const render = g['renderExtensionTemplateAsync'] as
-      | ((extensionDir: string, templateId: string) => Promise<unknown>)
-      | undefined;
-    // 若酒馆未提供模板 API（如 CDN 直引场景），设置面板仅由清洗浮层承载。
+    const st = g['SillyTavern'] as Record<string, unknown> | undefined;
+    const getContext = st?.['getContext'] as (() => Record<string, unknown>) | undefined;
+    const ctx = typeof getContext === 'function' ? getContext() : undefined;
+    const render = ctx?.['renderExtensionTemplateAsync'] as unknown;
     if (typeof render !== 'function') {
-      console.debug('[Storyteller] 未检测到扩展模板 API，跳过设置面板挂载（浮层难度入口仍可用）。');
+      console.debug('[Storyteller] getContext() 无模板 API，跳过设置区挂载（独立设置浮窗仍可用）。');
       return;
     }
-    await render(EXTENSION_DIR, 'settings');
+    // 签名按 (extensionDir, templateId) 优先，失败降级为单参（兼容不同版本）。
+    let html: unknown = null;
+    try {
+      html = await (render as (a: string, b: string) => Promise<unknown>)(EXTENSION_DIR, 'settings');
+    } catch {
+      html = await (render as (a: string) => Promise<unknown>)('settings');
+    }
+    const mountPoint =
+      document.getElementById('extensions_settings2') ??
+      document.getElementById('extensions_settings');
+    if (!mountPoint) {
+      console.debug('[Storyteller] 未找到扩展设置区容器，settings.html 未挂载（独立设置浮窗仍可用）。');
+      return;
+    }
+    const wrapper = document.createElement('div');
+    wrapper.id = 'storyteller-settings-mount';
+    wrapper.innerHTML = String(html ?? '');
+    mountPoint.appendChild(wrapper);
+    console.debug('[Storyteller] settings.html 已挂载到扩展设置区。');
     bindSettingsControls();
   } catch (err) {
-    // 设置面板是可选增强，失败不影响主链路。
-    console.debug('[Storyteller] 设置面板挂载失败（已忽略，不影响主链路）:', String(err));
+    // 设置区挂载是可选增强，失败不影响主链路。
+    console.debug('[Storyteller] 设置区挂载失败（已忽略，不影响主链路）:', String(err));
   }
 }
 

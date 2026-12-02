@@ -73,3 +73,16 @@
   - 构建一次产出双 bundle：`dist/narrative-engine.js`（CDN/助手脚本路，不变）与根 `index.js`（扩展通道，经 `vite.extension.config.ts` → `dist-extension/` 暂存 → `scripts/copy-extension-entry.mjs` 跨平台复制，避免 outDir 直指仓库根的覆盖风险）；
   - `main.ts` 仅做桥接层内小改：新增 `STORYTELLER_VERSION` / `ensureBridgeStarted` / `getStorytellerRuntime`，难度设置改为活对象引用（`liveConfig` + `sessionOptions` 按引用读取，浮层/设置面板修改后下次清洗真正生效——顺带修复 1.5 难度入口改完不生效的 latent bug）；kernel / plugins / pipeline / visuals 零改动。
 - **原因**：扩展通道是 ST 原生安装路径（安装器 clone 仓库即读 manifest），加载即运行，owner 无需手写调用代码；CDN 路保留作备选，两条路共用同一套 bridge 逻辑，不分叉。
+
+---
+
+## ADR-010：UI 挂载修复（自建 DOM + 宿主就绪探测 + 原生事件优先 + 独立设置浮窗）
+
+- **背景**：清洗可视化 UI 在酒馆中完全不显示（调查见 `docs/04-INVESTIGATION-UI-MOUNT.md`）。根因：① 渲染容器只存在于从不被加载的 `index.html`，酒馆里恒为 null 而静默跳过；② 事件只认未经证实的 `TavernHelper.eventOn('message_sent')`；③ `kernel.runTurn` 全仓零调用，注入未接线；④ 设置区挂载用了错误 API 来源且从未 append。
+- **决定**：
+  - `src/visuals/containers.ts` 新增 `ensureContainer()`（有则复用、无则创建并 append 到 body），渲染器统一走它 —— 学 shujuku「自己建 DOM 挂到主窗口」；
+  - `src/bridge/host.ts` 新增宿主探测（`probeHostCapabilities` / `waitForHostReady`，ST 核心轮询 + TavernHelper 宽限 + 超时降级）与 `readLastUserMessage`，事件挂载改原生 `eventSource`/`eventTypes` 优先（运行时枚举 + 优先级试挂 + 打日志），TavernHelper 只作备选；
+  - `hookSendMessage` 接回 `kernel.runTurn`（快照→掷骰→注入片段），片段经 `deliverPromptFragment` 落盘 extensionSettings + 日志 + 面板 + 运行时句柄（全自动注入请求体待实测确认后二期收口，不静默）；
+  - 难度设置持久化进 `extensionSettings` + `saveSettingsDebounced`（启动载入），设置区挂载改官方写法（`getContext()` 取模板函数 → append `#extensions_settings2`，双参/单参级联）；
+  - owner 补充要求落实：独立设置浮窗（`src/visuals/settings-window.ts`，标题栏/难度下拉/DC 输入/状态行/关闭，浮层 ⚙ 打开），设置区挂载保留作兜底 —— 与既有浮层方向一致，无冲突。
+- **原因**：挂载与事件必须走酒馆原生机制（shujuku 与官方文档双重印证），TavernHelper 只作增强；所有「是否执行/容器是否存在/事件是否挂上」全部变成酒馆控制台可见日志，未验证项不再靠假设。

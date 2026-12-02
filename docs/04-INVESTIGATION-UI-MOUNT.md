@@ -1,6 +1,6 @@
 # 技术调查记录：清洗可视化 UI 在酒馆中不显示
 
-> 状态：调查完成，修复待 owner 确认后编码。
+> 状态：调查完成 → 修复已编码并 push（见 §8 实施记录）。
 > 日期：2026-12-03 ｜ 调查人：Storyteller Dev
 > 触发：owner 在酒馆里没看到楼层内嵌面板和独立浮层。
 
@@ -104,8 +104,17 @@
 5. 文档：本记录 + STATUS/DECISIONS；push 由 Storyteller Dev 执行。
 6. 待酒馆实测确认项：原生事件成员名、third-party 文件夹名、注入点行为。
 
-## 7. 未验证项清单（不假设，编码时用运行时探针 turned 为日志事实）
-- [ ] ST 原生 `event_types` 中「用户发送消息」的确切成员名。
-- [ ] `TavernHelper.eventOn('message_sent')` 是否存在（探针照亮，去留看结果）。
-- [ ] 扩展在 third-party 下的文件夹名是否为 `storyteller`（影响模板路径）。
-- [ ] `promptFragment` 注入主会话的最佳接入点（候选：消息预处理/生成前钩子）。
+## 7. 未验证项清单（编码时已转为运行时探针日志事实，待酒馆实测回填）
+- [ ] ST 原生 `event_types` 中「用户发送消息」的确切成员名 → 已实现：启动时枚举全部成员名并打日志，按 `MESSAGE_SENT → MESSAGE_RECEIVED → CHAT_CHANGED` 优先级试挂，选中者打日志。
+- [ ] `TavernHelper.eventOn('message_sent')` 是否存在 → 已实现：原生挂上则跳过 TavernHelper，否则试挂并打日志，去留以酒馆控制台为准。
+- [ ] 扩展在 third-party 下的文件夹名是否为 `storyteller` → 已实现：模板调用按双参/单参级联尝试，settings.html 挂载另有独立浮窗兜底。
+- [ ] `promptFragment` 注入主会话的最佳接入点 → 现状：runTurn 已接回（快照→掷骰→片段全跑通），片段落盘 extensionSettings + 控制台 + 面板 + 运行时句柄；全自动注入请求体的接入点待实测确认后二期收口。
+
+## 8. 实施记录（2026-12-03，owner 确认后编码）
+- `src/visuals/containers.ts`（新增）：`ensureContainer()` —— 有则复用，无则创建并 append 到 body（shujuku 式自建 DOM）。
+- `src/visuals/overlay.ts` / `result-panel.ts`：渲染入口改走 `ensureContainer`；浮层标题栏加 ⚙ 按钮打开独立设置浮窗。
+- `src/visuals/settings-window.ts`（新增）：独立设置浮窗（标题栏/难度下拉/DC 输入/状态行/关闭）+ 纯逻辑 `resolveSettingsState`（可单测）。
+- `src/bridge/host.ts`（新增）：`probeHostCapabilities` / `waitForHostReady`（ST 核心轮询 + TavernHelper 宽限 + 超时降级）/ `readLastUserMessage` / `NATIVE_EVENT_PRIORITY`。
+- `src/bridge/main.ts`：启动改浏览器/Node 分流；浏览器内等宿主就绪后挂原生事件（TavernHelper 备选），全程日志；`hookSendMessage` 接回 `kernel.runTurn`，片段经 `deliverPromptFragment` 落盘 + 日志 + 面板 + 运行时句柄；难度设置持久化进 `extensionSettings`（启动时载入）。
+- `src/bridge/extension-entry.ts`：设置区挂载改官方写法（`getContext()` 取模板函数 → append `#extensions_settings2`，双参/单参级联）。
+- 单测 37 → 50（新增 host 探测/就绪/读取 + 设置合并）；`npm run check` 全绿，`npm run build` 双产物正常。

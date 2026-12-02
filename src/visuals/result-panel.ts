@@ -1,5 +1,6 @@
 import { PanelState } from './types';
 import { describeEntry } from './entries';
+import { ensureContainer } from './containers';
 
 /**
  * ============================================================================
@@ -64,13 +65,13 @@ function renderEntry(entry: { id: string; kind: string; label: string; value?: u
 }
 
 /**
- * 渲染楼层内嵌面板到指定容器。
- * @param containerId 面板容器元素 id（index.html 提供）。
+ * 渲染楼层内嵌面板到指定容器（容器不存在则自动创建并挂到 body，见 containers.ts）。
+ * @param containerId 面板容器元素 id。
  * @param state 面板条目列表状态。
  */
 export function renderResultPanel(containerId: string, state: PanelState): void {
   if (typeof document === 'undefined') return;
-  const container = document.getElementById(containerId);
+  const container = ensureContainer(containerId);
   if (!container) return;
 
   const entriesHtml = state.entries.map((e) => renderEntry(e)).join('');

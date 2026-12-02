@@ -3,21 +3,57 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Storyteller 叙事引擎 — 酒馆助手加载入口（MVP）</title>
+    <title>Storyteller 叙事引擎 — 酒馆助手加载入口（MVP + 清洗可视化）</title>
+    <style>
+      /* MVP 楼层状态栏样式（原有） */
+      #storyteller-statusbar {
+        margin: 6px 0;
+        border: 1px solid #3a4152;
+        border-radius: 6px;
+        background: #1f2430;
+        color: #e6e6e6;
+        font-family: system-ui, sans-serif;
+        font-size: 13px;
+        padding: 6px 10px;
+      }
+      #storyteller-statusbar .st-bar { font-weight: 700; }
+      #storyteller-statusbar .st-result { margin-top: 4px; }
+      #storyteller-statusbar .st-ok { color: #7bd88f; }
+      #storyteller-statusbar .st-fail { color: #ff7b72; }
+      #storyteller-statusbar .st-inject { color: #8a93a8; margin-top: 2px; font-size: 12px; }
+      /* 清洗可视化：楼层内嵌面板容器（结果展示） */
+      #storyteller-cleanse-panel { margin: 6px 0; }
+      /* 清洗可视化：独立浮层容器（进行中状态 + 难度设置入口） */
+      #storyteller-cleanse-overlay { position: fixed; top: 0; right: 0; z-index: 9999; }
+    </style>
   </head>
   <body>
     <!--
-      Storyteller 引擎（dist/narrative-engine.js）的加载入口页。
+      Storyteller 引擎（dist/narrative-engine.js）的加载入口页（MVP + 清洗可视化 UI）。
 
       使用方式（酒馆助手 / JS-Slash-Runner）：
         1) 执行 npm run build 生成单文件产物 dist/narrative-engine.js；
         2) 在酒馆助手中将本页面或 dist/narrative-engine.js 注册为脚本，
            或在酒馆页面内以 <script src=".../narrative-engine.js"></script> 加载；
-        3) 引擎挂载后监听酒馆消息事件，自动执行 D20 检定并在楼层下方渲染 HTML 状态栏。
+        3) 引擎挂载后监听酒馆消息事件：发送消息即触发清洗会话——
+           独立浮层显示「清洗中…」与难度设置入口，楼层内嵌面板显示
+           原始输入 / 清洗后输入（可展开）/ D20 结果 / 注入提示词片段。
 
-      说明：MVP 阶段使用固定难度 standard + DC=12 跑通链路；
-            未来由难度提取器插件（DifficultyExtractor）把自然语言表述清洗为动态难度。
+      说明：
+        - MVP 阶段使用固定难度 standard + DC=12 跑通链路；难度设置入口可在浮层调整，
+          下次清洗生效（未来由难度提取器插件动态清洗）。
+        - 容器 id 与 src/bridge/types.ts 的 DEFAULT_VISUALIZATION_CONFIG 对应。
     -->
+
+    <!-- MVP 楼层状态栏（保留） -->
+    <div id="storyteller-statusbar" hidden></div>
+
+    <!-- 清洗可视化：楼层内嵌面板（清洗结果） -->
+    <div id="storyteller-cleanse-panel"></div>
+
+    <!-- 清洗可视化：独立浮层（进行中状态 + 难度设置入口） -->
+    <div id="storyteller-cleanse-overlay"></div>
+
     <script src="/dist/narrative-engine.js"></script>
   </body>
 </html>

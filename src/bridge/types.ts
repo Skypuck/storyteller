@@ -40,3 +40,22 @@ export type StatusBarState = z.infer<typeof StatusBarStateSchema>;
 
 /** 状态栏渲染函数的契约（实现位于 bridge，含 DOM 操作，仅限本目录）。 */
 export type StatusBarRenderer = (state: StatusBarState) => void;
+
+/* --------------------------------------------------------------------------
+ * 清洗可视化 UI 装配契约（规划 v2：双面板 + 可插拔条目）
+ * ------------------------------------------------------------------------ */
+
+/** 清洗可视化装配配置：难度设置入口默认值与容器 id。 */
+export const VisualizationConfigSchema = z.object({
+  /** 楼层内嵌面板容器元素 id。 */
+  panelContainerId: z.string(),
+  /** 独立浮层容器元素 id。 */
+  overlayContainerId: z.string(),
+});
+export type VisualizationConfig = z.infer<typeof VisualizationConfigSchema>;
+
+/** 默认容器 id（index.html 提供）。 */
+export const DEFAULT_VISUALIZATION_CONFIG: VisualizationConfig = Object.freeze({
+  panelContainerId: 'storyteller-cleanse-panel',
+  overlayContainerId: 'storyteller-cleanse-overlay',
+});

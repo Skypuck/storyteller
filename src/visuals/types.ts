@@ -1,0 +1,60 @@
+import { z } from 'zod';
+import { DifficultyLevelSchema } from '../kernel/types';
+
+/**
+ * ============================================================================
+ * 可视化 UI 契约（Visualization Contracts）— src/visuals/types.ts
+ * ----------------------------------------------------------------------------
+ * 本文件承载「可插拔条目结构」与「双面板（浮层 + 内嵌面板）」的契约。
+ * 设计目标（owner 硬要求 ④）：面板 = 有序 VisualEntry[]，新增展示项只需 push
+ * 新条目，不改面板骨架；渲染器按 kind 分发，未知 kind 落入通用文本渲染。
+ * 清洗会话契约见 src/pipeline/types.ts，桥接装配契约见 src/bridge/types.ts。
+ * ============================================================================
+ */
+
+/** 可视化条目种类：当前支持项 + 扩展位（后续可加 event/state 等）。 */
+export const VisualEntryKindSchema = z.enum([
+  'raw_input',        // 原始输入（常显）
+  'cleansed_input',   // 清洗后输入（可展开）
+  'dice_result',      // D20 结果
+  'injected_prompt',  // 注入片段（可展开）
+  'difficulty',       // 难度设置入口（浮层）
+  'status',           // 状态条目（浮层进行中）
+  'text',             // 通用文本条目
+]);
+export type VisualEntryKind = z.infer<typeof VisualEntryKindSchema>;
+
+/** 可插拔条目：id / kind / label / value / collapsible / meta 扩展位。 */
+export const VisualEntrySchema = z.object({
+  id: z.string(),
+  kind: VisualEntryKindSchema,
+  label: z.string(),
+  value: z.unknown(),           // 渲染内容（展示用，经上游 Zod 校验）
+  collapsible: z.boolean(),
+  meta: z.record(z.string(), z.unknown()).optional(),  // 扩展位
+});
+export type VisualEntry = z.infer<typeof VisualEntrySchema>;
+
+/** 楼层内嵌面板状态 = 有序条目列表。 */
+export const PanelStateSchema = z.object({
+  entries: z.array(VisualEntrySchema),
+});
+export type PanelState = z.infer<typeof PanelStateSchema>;
+
+/** 浮层状态：可见性 / 进行中状态 / 条目列表（含难度设置）/ 难度配置。 */
+export const OverlayStateSchema = z.object({
+  visible: z.boolean(),
+  status: z.enum(['idle', 'cleansing', 'done', 'error']),
+  currentStepLabel: z.string().nullable(),
+  entries: z.array(VisualEntrySchema),
+  difficulty: DifficultyLevelSchema,
+  targetDC: z.number().int().min(1).max(20),
+});
+export type OverlayState = z.infer<typeof OverlayStateSchema>;
+
+/** 渲染器契约：输入状态，输出 void（DOM 操作由实现负责）。 */
+export type PanelRenderer = (state: PanelState) => void;
+export type OverlayRenderer = (state: OverlayState) => void;
+
+/** 浮层难度设置变更回调（桥接层处理，更新下次清洗的难度/DC）。 */
+export type DifficultyChangeHandler = (difficulty: 0 | 1 | 2, targetDC: number) => void;

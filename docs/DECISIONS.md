@@ -43,3 +43,21 @@
 - **背景**：任务书 03 限定 MVP 交付范围，`on_user_input / on_state_validate / on_pacing_check / on_storyteller_tick / on_assistant_output` 属后续里程碑。
 - **决定**：`EngineKernel.runTurn` 在 MVP 阶段依次执行 `on_pre_turn_snapshot`（快照）、`on_dice_roll`（裁决）、`on_prompt_build`（注入）；其余钩子的契约与校验 Schema 已在 types.ts 定义但未接入管线。
 - **原因**：先验证核心闭环，把提取/拦截/节奏/记忆留到里程碑 2 以后，避免 MVP 范围膨胀。
+
+---
+
+## ADR-007：清洗可视化 UI 采用「双面板 + 可插拔条目」架构
+
+- **背景**：owner（无编程经验）需要直观看到「用户输入 → 引擎清洗 → 结构化结果 → 注入模型/界面」的全过程；且明确要求清洗功能与结果显示分离、后续可增设条目（如节奏锁、事件、状态项）。
+- **决定**：
+  - **独立浮层**（`src/visuals/overlay.ts`）：承载清洗进行中状态与难度设置入口，浮层 = 有序 `VisualEntry[]`，可插拔；
+  - **楼层内嵌面板**（`src/visuals/result-panel.ts`）：承载清洗结果（原始输入常显 / 清洗后输入可展开 / D20 结果 / 注入片段），面板 = 有序 `VisualEntry[]`，可插拔；
+  - **条目结构**（`src/visuals/types.ts` 的 `VisualEntry`）：`id / kind / label / value / collapsible / meta`，渲染器按 kind 分发，未知 kind 落入通用文本渲染（不崩）；
+  - **难度设置入口**作为浮层的一个可插拔条目（`kind:'difficulty'`，三档下拉 + DC 输入），后续优劣势/强制成败等设置项可同样追加。
+- **原因**：双面板满足「进行中状态浮层 + 结果内嵌」的直观分离；条目化让新增展示项只 push 一个条目、不改面板骨架，满足可拓展性要求。
+
+## ADR-008：清洗会话对接既有契约，不新造清洗规则
+
+- **背景**：owner 明确「只管 UI」——清洗逻辑（原输入 → 会话读取说明 → 初步处理 → 调用系统工具链 → 返回清洗结果）应按已有实现/预留接口对接，本任务聚焦可视化。
+- **决定**：`src/pipeline/session.ts` 的 `CleansingSession` 把链路封装为可观察会话（`ICleansingSession`：`start / subscribe / getState`），内部全部对接既有契约——难度提取用 `DifficultyExtractor`（MVP 固定 standard+DC=12）、工具链用 `rollD20`、注入用 `buildD20InjectionFragment`；逐步把中间产物写入 `CleansingTrace`（Zod 校验）供 UI 展示。不新增任何清洗规则。
+- **原因**：避免 UI 任务越界改清洗逻辑；会话与 UI 解耦（会话纯逻辑、UI 只管渲染），未来轻量 LLM 清洗器替换 `DifficultyExtractor` 实现即可，会话与 UI 无感知。

@@ -1,0 +1,45 @@
+# Storyteller — 关键架构决策记录（ADR）
+
+> 本文件按 AGENTS.md 要求记录每次重要技术选型或规则取舍的「背景、决定、原因」，
+> 防止后续 Agent 盲目推翻既定设计。新决策请追加编号条目。
+
+---
+
+## ADR-001：MVP 固定难度 standard + DC=12，但预留自然语言难度清洗插件接口
+
+- **背景**：里程碑 1 目标是最小端到端闭环，不接入轻量 LLM 提取，需要跑通「打包 → 微内核 → D20 → 酒馆注入/状态栏」链路。
+- **决定**：MVP 阶段由桥接层 `createFixedDifficultyExtractor`（实现 `DifficultyExtractor` 标准契约）固定返回 `standard + DC=12`，不进行任何自然语言解析；同时在 `src/plugins/d20-adjudicator/types.ts` 定义 `DifficultyExtractor` 接口与 `FALLBACK_DIFFICULTY_EXTRACTION` 兜底默认值，作为未来轻量 LLM 清洗插件的标准适配点。
+- **原因**：先跑通管线、后接智能清洗，避免 MVP 被 LLM 提取的不可靠性拖累；固定值可让端到端行为完全确定，便于验收与测试。
+
+## ADR-002：index.html 作为酒馆助手（JS-Slash-Runner）的 UI 加载入口
+
+- **背景**：JS-Slash-Runner 以文件/页面形式加载单文件产物，需要明确的挂载入口。
+- **决定**：保留项目根目录 `index.html`，以 `<script src="/dist/narrative-engine.js">` 方式加载单文件 IIFE 产物，并附使用说明注释。
+- **原因**：给不熟悉前端工程的项目发起人一个可直接挂到酒馆助手的入口，降低验证门槛；产物仍可被纯 `<script>` 直接加载，两种方式兼容。
+
+## ADR-003：类型/接口定义按模块拆分维护（kernel / plugins / bridge 各自契约分文件）
+
+- **背景**：原规划把所有契约堆在一个 `src/kernel/types.ts`，会导致后续插件/桥接类型混杂、文档腐化。
+- **决定**：契约文件按模块边界拆分——
+  - `src/kernel/types.ts`：微内核底座 + 跨模块共享契约（难度等级、D20 数据、世界状态、快照、引擎上下文、插件生命周期）；
+  - `src/plugins/d20-adjudicator/types.ts`：D20 裁决插件专属契约（`DifficultyExtractor`、`DifficultyExtraction`、兜底默认值）；
+  - `src/bridge/types.ts`：适配层专属契约（`BridgeConfig`、`StatusBarState`、`StatusBarRenderer`）。
+- **原因**：遵循「一切皆插件 + 适配层收口」的隔离红线，让每个模块的契约就近维护、边界清晰，未来新增插件只需新增对应 `types.ts` 而不污染内核。
+
+## ADR-004：DiceRequest 扩展 expressionType 字段（确定性/非确定性表达）
+
+- **背景**：规格书 02 模块 B 的掷骰输入契约为 `difficulty / targetDC / advantageState / forcedOutcome`；但三档难度矩阵的裁决规则（休闲/标准档确定性表达默认大成功、铁人档强制掷骰）依赖「表述是否确定」这一信息。
+- **决定**：在 `DiceRequest` 中新增 `expressionType: 'deterministic' | 'uncertain'` 字段，由难度提取器填充（MVP 固定为 uncertain），掷骰器按三档规则读取。
+- **原因**：把「表述类型」显式纳入契约，使三档规则的差异可在纯函数掷骰器内被确定性判定，无需在桥接层散落特判；未来 LLM 提取器直接产出该字段即可接入。
+
+## ADR-005：钩子输出统一经 Zod 校验，非法输出回退默认值
+
+- **背景**：外部 LLM 输出不可信、插件输出也可能非法（AGENTS.md「严禁偷懒」铁律）。
+- **决定**：`EngineKernel.runHook` 对每个钩子结果用 `HOOK_RESULT_SCHEMAS` 做 Zod 校验，校验失败记入 `lastHookErrors` 并跳过该插件输出；无有效 `on_dice_roll` 输出时回退 `DEFAULT_DICE_RESULT`（失败、finalRoll=1、delta=0、critType=none）。
+- **原因**：保证微内核在任何插件/外部输入下都不会持有未校验状态，管线可确定性降级。
+
+## ADR-006：MVP 管线仅执行「快照 → 掷骰 → 提示词注入」三个钩子
+
+- **背景**：任务书 03 限定 MVP 交付范围，`on_user_input / on_state_validate / on_pacing_check / on_storyteller_tick / on_assistant_output` 属后续里程碑。
+- **决定**：`EngineKernel.runTurn` 在 MVP 阶段依次执行 `on_pre_turn_snapshot`（快照）、`on_dice_roll`（裁决）、`on_prompt_build`（注入）；其余钩子的契约与校验 Schema 已在 types.ts 定义但未接入管线。
+- **原因**：先验证核心闭环，把提取/拦截/节奏/记忆留到里程碑 2 以后，避免 MVP 范围膨胀。

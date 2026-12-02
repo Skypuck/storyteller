@@ -1,0 +1,21 @@
+{
+  "name": "storyteller-narrative-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RimWorld 式模块化 LLM 叙事引擎（SillyTavern JS-Slash-Runner）— 里程碑 1 MVP",
+  "scripts": {
+    "build": "vite build",
+    "check": "tsc --noEmit && vitest run",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^6.0.7",
+    "vitest": "^3.0.5"
+  }
+}

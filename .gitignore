@@ -1,0 +1,22 @@
+# 依赖（不追踪）
+node_modules/
+
+# 构建产物：只上传 dist/narrative-engine.js 与 dist/index.html（CDN 要访问它们），其他忽略
+dist/*
+!dist/narrative-engine.js
+!dist/index.html
+
+# 临时提交 payload（本地工具生成）
+commit-*.json
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+*.swp
+*.swo
+Thumbs.db
+.DS_Store
+
+# 日志与临时文件
+*.log
+npm-debug.log*

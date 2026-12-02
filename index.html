@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Storyteller 叙事引擎 — 酒馆助手加载入口（MVP）</title>
+  </head>
+  <body>
+    <!--
+      Storyteller 引擎（dist/narrative-engine.js）的加载入口页。
+
+      使用方式（酒馆助手 / JS-Slash-Runner）：
+        1) 执行 npm run build 生成单文件产物 dist/narrative-engine.js；
+        2) 在酒馆助手中将本页面或 dist/narrative-engine.js 注册为脚本，
+           或在酒馆页面内以 <script src=".../narrative-engine.js"></script> 加载；
+        3) 引擎挂载后监听酒馆消息事件，自动执行 D20 检定并在楼层下方渲染 HTML 状态栏。
+
+      说明：MVP 阶段使用固定难度 standard + DC=12 跑通链路；
+            未来由难度提取器插件（DifficultyExtractor）把自然语言表述清洗为动态难度。
+    -->
+    <script src="/dist/narrative-engine.js"></script>
+  </body>
+</html>

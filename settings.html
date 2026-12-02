@@ -1,0 +1,26 @@
+<!-- ============================================================================
+  Storyteller 叙事引擎 — 扩展设置面板片段
+  由 src/bridge/extension-entry.ts 通过酒馆模板 API 挂载到扩展设置区。
+  控件通过 data-st-setting-* 属性与运行时句柄绑定（与浮层难度入口同一回调）。
+============================================================================= -->
+<div class="storyteller-settings">
+  <div class="inline-drawer">
+    <div class="inline-drawer-toggle inline-drawer-header">
+      <b>Storyteller 叙事引擎</b>
+      <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+    </div>
+    <div class="inline-drawer-content">
+      <div data-st-setting-status>引擎未启动</div>
+      <label for="storyteller-difficulty">难度档位</label>
+      <select id="storyteller-difficulty" data-st-setting-difficulty>
+        <option value="0">休闲</option>
+        <option value="1" selected>标准</option>
+        <option value="2">铁人</option>
+      </select>
+      <label for="storyteller-dc">目标 DC（1-20）</label>
+      <input id="storyteller-dc" type="number" min="1" max="20" value="12"
+             data-st-setting-dc class="text_pole" />
+      <small>修改后下次清洗生效；发送消息后可在楼层面板看到清洗全过程。</small>
+    </div>
+  </div>
+</div>

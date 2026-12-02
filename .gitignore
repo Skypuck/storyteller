@@ -6,6 +6,9 @@ dist/*
 !dist/narrative-engine.js
 !dist/index.html
 
+# 扩展通道构建暂存目录（最终产物是仓库根 index.js，需追踪）
+dist-extension/
+
 # 临时提交 payload（本地工具生成）
 commit-*.json
 

@@ -4,7 +4,7 @@ import { createD20AdjudicatorPlugin } from '../plugins/d20-adjudicator';
 import { rollD20 } from '../plugins/d20-adjudicator/d20';
 import { FALLBACK_DIFFICULTY_EXTRACTION, DifficultyExtractor } from '../plugins/d20-adjudicator/types';
 import { buildD20InjectionFragment } from '../prompts/d20-inject';
-import { CleansingSession } from '../pipeline/session';
+import { CleansingSession, CleansingSessionOptions } from '../pipeline/session';
 import { ICleansingSession } from '../pipeline/types';
 import {
   buildCleansedInputEntry,
@@ -42,6 +42,44 @@ import {
  */
 
 const DIFFICULTY_LABELS: Record<0 | 1 | 2, string> = { 0: '休闲', 1: '标准', 2: '铁人' };
+
+/** 引擎版本号（与 package.json / manifest.json 同步，见 DECISIONS.md）。 */
+export const STORYTELLER_VERSION = '0.1.0';
+
+/** 桥接启动去重标记（挂在 globalThis，防止扩展脚本被重复加载时启动两次）。 */
+export const STORYTELLER_BRIDGE_STARTED_KEY = '__storyteller_bridge_started';
+
+/** 运行时句柄挂载点（供扩展设置面板等外部 UI 调用难度设置）。 */
+export const STORYTELLER_RUNTIME_KEY = '__storyteller_runtime';
+
+/** 对外暴露的最小运行时句柄：查询/修改难度设置（下次清洗生效）。 */
+export interface StorytellerRuntime {
+  readonly version: string;
+  setDifficulty: (difficulty: 0 | 1 | 2, targetDC: number) => void;
+  getDifficulty: () => { difficulty: 0 | 1 | 2; targetDC: number };
+}
+
+/** 读取运行时句柄（桥接未启动时返回 null）。 */
+export function getStorytellerRuntime(): StorytellerRuntime | null {
+  const g = globalThis as Record<string, unknown>;
+  const runtime = g[STORYTELLER_RUNTIME_KEY] as StorytellerRuntime | undefined;
+  return runtime ?? null;
+}
+
+/**
+ * 幂等启动：首次调用启动桥接并返回 true；重复调用直接返回 false。
+ * 扩展通道（index.js 自启动）与 CDN 手动调用共用此入口，避免重复挂载。
+ */
+export function ensureBridgeStarted(
+  config: BridgeConfig = DEFAULT_BRIDGE_CONFIG,
+  vizConfig: VisualizationConfig = DEFAULT_VISUALIZATION_CONFIG,
+): boolean {
+  const g = globalThis as Record<string, unknown>;
+  if (g[STORYTELLER_BRIDGE_STARTED_KEY] === true) return false;
+  g[STORYTELLER_BRIDGE_STARTED_KEY] = true;
+  startStorytellerBridge(config, vizConfig);
+  return true;
+}
 
 /**
  * MVP 固定难度提取器：无论用户输入什么，都返回 standard + DC=12。
@@ -180,39 +218,50 @@ export function startStorytellerBridge(
   vizConfig: VisualizationConfig = DEFAULT_VISUALIZATION_CONFIG,
 ): void {
   const kernel = createEngine(config);
+  void kernel;
 
-  // 运行时难度/DC（初始取配置；难度设置入口可修改，下次清洗生效）。
-  let currentDifficulty = config.difficulty;
-  let currentTargetDC = config.targetDC;
+  // 活配置对象：难度设置入口直接改这里，下次清洗生效。
+  // 注意：extractor 与会话都按引用读取该对象，改字段即生效，无需重建。
+  const liveConfig: BridgeConfig = {
+    difficulty: config.difficulty,
+    targetDC: config.targetDC,
+  };
+  const extractor = createFixedDifficultyExtractor(liveConfig);
 
-  const extractor = createFixedDifficultyExtractor({
-    ...config,
-    difficulty: currentDifficulty,
-    targetDC: currentTargetDC,
-  });
-
-  // 难度设置变更回调：更新下次清洗的难度/DC，并重建提取器。
-  const handleDifficultyChange = (difficulty: 0 | 1 | 2, targetDC: number): void => {
-    currentDifficulty = difficulty;
-    currentTargetDC = targetDC;
-    console.debug('[Storyteller] 难度设置变更:', { difficulty, targetDC });
+  // 清洗会话选项（与 liveConfig 同步，保证难度/DC 修改后下次 start 即用新值）。
+  const sessionOptions: CleansingSessionOptions = {
+    difficulty: liveConfig.difficulty,
+    targetDC: liveConfig.targetDC,
+    difficultyLabel: DIFFICULTY_LABELS[liveConfig.difficulty],
+    extractor,
   };
 
-  // 清洗会话（对接既有契约；不新造清洗规则）。
-  const session = new CleansingSession({
-    difficulty: currentDifficulty,
-    targetDC: currentTargetDC,
-    difficultyLabel: DIFFICULTY_LABELS[currentDifficulty],
-    extractor,
-  });
+  // 难度设置变更回调：更新活配置与会话选项（下次清洗生效）。
+  const handleDifficultyChange = (difficulty: 0 | 1 | 2, targetDC: number): void => {
+    const dc = Number.isFinite(targetDC) ? Math.min(20, Math.max(1, Math.round(targetDC))) : 12;
+    liveConfig.difficulty = difficulty;
+    liveConfig.targetDC = dc;
+    sessionOptions.difficulty = difficulty;
+    sessionOptions.targetDC = dc;
+    sessionOptions.difficultyLabel = DIFFICULTY_LABELS[difficulty];
+    console.debug('[Storyteller] 难度设置变更:', { difficulty, targetDC: dc });
+  };
 
-  // 双面板绑定（浮层 + 内嵌面板）。
-  createVisualizationBinding(
-    session,
-    { difficulty: currentDifficulty, targetDC: currentTargetDC },
-    vizConfig,
-    handleDifficultyChange,
-  );
+  // 对外暴露运行时句柄（供扩展设置面板调用）。
+  (globalThis as Record<string, unknown>)[STORYTELLER_RUNTIME_KEY] = {
+    version: STORYTELLER_VERSION,
+    setDifficulty: handleDifficultyChange,
+    getDifficulty: () => ({
+      difficulty: liveConfig.difficulty,
+      targetDC: liveConfig.targetDC,
+    }),
+  } satisfies StorytellerRuntime;
+
+  // 清洗会话（对接既有契约；不新造清洗规则）。
+  const session = new CleansingSession(sessionOptions);
+
+  // 双面板绑定（浮层 + 内嵌面板；按引用读取 liveConfig，难度变更后自动展示新值）。
+  createVisualizationBinding(session, liveConfig, vizConfig, handleDifficultyChange);
 
   // 事件监听：用户发送消息 → 启动清洗会话（浮层展示进行中 → 完成渲染内嵌面板）。
   const hookSendMessage = (rawInput: string): void => {

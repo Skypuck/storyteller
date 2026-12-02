@@ -1,0 +1,12 @@
+{
+  "display_name": "Storyteller 叙事引擎",
+  "loading_order": 200,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Skypuck",
+  "version": "0.1.0",
+  "homePage": "https://github.com/Skypuck/storyteller",
+  "auto_update": true
+}

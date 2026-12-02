@@ -61,3 +61,15 @@
 - **背景**：owner 明确「只管 UI」——清洗逻辑（原输入 → 会话读取说明 → 初步处理 → 调用系统工具链 → 返回清洗结果）应按已有实现/预留接口对接，本任务聚焦可视化。
 - **决定**：`src/pipeline/session.ts` 的 `CleansingSession` 把链路封装为可观察会话（`ICleansingSession`：`start / subscribe / getState`），内部全部对接既有契约——难度提取用 `DifficultyExtractor`（MVP 固定 standard+DC=12）、工具链用 `rollD20`、注入用 `buildD20InjectionFragment`；逐步把中间产物写入 `CleansingTrace`（Zod 校验）供 UI 展示。不新增任何清洗规则。
 - **原因**：避免 UI 任务越界改清洗逻辑；会话与 UI 解耦（会话纯逻辑、UI 只管渲染），未来轻量 LLM 清洗器替换 `DifficultyExtractor` 实现即可，会话与 UI 无感知。
+
+---
+
+## ADR-009：酒馆扩展安装通道（manifest + 根自启动 bundle），CDN 路保留作备选
+
+- **背景**：owner 用酒馆助手全局脚本粘贴 import CDN 链接测试，无任何脚本被安装的迹象，测试卡住。排查确认 `src/bridge/main.ts` 只导出启动函数、加载后不自启动，且仓库无 `manifest.json`，扩展安装器无法识别。
+- **决定**：
+  - 新增仓库根 `manifest.json`（ST 扩展规范：`display_name` / `loading_order: 200` / `requires` / `optional` / `js: "index.js"` / `css: "style.css"` / `author` / `version`（与 package.json 同步）/ `homePage` / `auto_update`），让「扩展 → 安装扩展程序 → 粘贴仓库地址」可识别安装；
+  - 新增 `src/bridge/extension-entry.ts`（bridge 层，允许 DOM）：import 既有 `startStorytellerBridge`，经 `ensureBridgeStarted()` 幂等自启动（`window` 守卫 + `__storyteller_bridge_started` 去重，重复加载不重复挂载），并防御式挂载 `settings.html`（无模板 API 则跳过，浮层难度入口不受影响）；
+  - 构建一次产出双 bundle：`dist/narrative-engine.js`（CDN/助手脚本路，不变）与根 `index.js`（扩展通道，经 `vite.extension.config.ts` → `dist-extension/` 暂存 → `scripts/copy-extension-entry.mjs` 跨平台复制，避免 outDir 直指仓库根的覆盖风险）；
+  - `main.ts` 仅做桥接层内小改：新增 `STORYTELLER_VERSION` / `ensureBridgeStarted` / `getStorytellerRuntime`，难度设置改为活对象引用（`liveConfig` + `sessionOptions` 按引用读取，浮层/设置面板修改后下次清洗真正生效——顺带修复 1.5 难度入口改完不生效的 latent bug）；kernel / plugins / pipeline / visuals 零改动。
+- **原因**：扩展通道是 ST 原生安装路径（安装器 clone 仓库即读 manifest），加载即运行，owner 无需手写调用代码；CDN 路保留作备选，两条路共用同一套 bridge 逻辑，不分叉。

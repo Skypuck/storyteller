@@ -1,6 +1,6 @@
 # Storyteller 里程碑 1（MVP）— 进度看板
 
-> 更新：2026-12-02（里程碑 1 编码完成）→ 2026-12-02 晚（清洗可视化 UI 交付，里程碑 1.5）→ 2026-12-03（酒馆扩展安装通道交付）
+> 更新：2026-12-02（里程碑 1 编码完成）→ 2026-12-02 晚（清洗可视化 UI 交付，里程碑 1.5）→ 2026-12-03（扩展安装通道已 push）→ 2026-12-03（UI 挂载调查完成，修复待确认）
 
 ## 当前状态
 - 里程碑 1（MVP）编码已交付：工程脚手架、微内核底座、D20 裁决插件、提示词模板、酒馆适配层全部落地。
@@ -38,8 +38,8 @@
   - 1.5 新增：难度设置入口已在浮层条目化实现（三档下拉 + DC 输入），修改后下次清洗生效。
 - **on_user_input / on_state_validate 钩子**：契约与校验 Schema 已定义，但 MVP 管线尚未接入（下一步里程碑接轻量 LLM 提取）。
 - **节奏控制器 / 叙事者 / 记忆 Wiki**：契约已预留（`PacingCheckInput` 等），MVP 未实现，属后续里程碑。
-- **git 提交（长期规则：该项目所有 push 由 Storyteller Dev 执行）**：本次将本地 `main`（含此前未推的 56d2a06 清洗 UI 提交 + 本次扩展通道改动）push 到 origin/main；`index.js` / `manifest.json` 随提交上 GitHub，扩展安装器方可读取；`reference/` 预设默认不纳入提交。
-- **扩展设置面板待酒馆实测**：`settings.html` 通过 `renderExtensionTemplateAsync` 防御式挂载（API 不存在则跳过，浮层难度入口不受影响）；首次在酒馆走扩展通道安装时需确认设置面板是否出现（若 third-party 文件夹名与预期不一致，调整 `EXTENSION_DIR` 即可）。
+- **git 提交（长期规则：该项目所有 push 由 Storyteller Dev 执行）**：0a9dd84（扩展安装通道，含此前未推的 56d2a06）已 push 到 origin/main，本地与远端同步；`reference/` 预设默认不纳入提交。
+- **UI 在酒馆不显示（已定位，修复待 owner 确认）**：详见 `docs/04-INVESTIGATION-UI-MOUNT.md`。三点结论 —— ① 渲染容器只存在于从不被加载的 `index.html`，酒馆里恒为 null 而静默跳过（主因）；② 事件只认未经证实的 `TavernHelper.eventOn('message_sent')`，无原生兜底；③ `kernel.runTurn` 全仓零调用，提示词注入实际未接线。另 `extension-entry.ts` 设置面板挂载用了错误的 API 来源（裸全局而非 `getContext()`）且从未 append 到 `#extensions_settings2`。修复规划已发 Room，确认后编码。
 
 ## 下一步计划
 1. 待 owner 验收扩展安装通道：push 后在酒馆走「扩展 → 安装扩展程序 → 粘贴 `https://github.com/Skypuck/storyteller`」安装，在扩展面板启用，发送消息验证浮层/面板出现（CDN 路 `dist/narrative-engine.js` 保留作备选）。

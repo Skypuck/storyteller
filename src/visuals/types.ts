@@ -59,6 +59,8 @@ export interface SelfCheckState {
   lastReadInput?: string;
   /** 最近一次读入来源标注（「MESSAGE_SENT 锚点 #id」/「最新用户楼」/「未取到」）。 */
   lastReadSource?: string;
+  /** 最近一次写回状态（「命中 #id」/「未定位到写回目标，已直通」）。 */
+  lastWriteBack?: string;
 }
 
 /** 浮层状态：可见性 / 进行中状态 / 条目列表 / 难度配置 / 注入状态 / 自检。 */

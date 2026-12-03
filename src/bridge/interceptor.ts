@@ -86,6 +86,8 @@ export interface PromptInterceptHandle {
   lastReadInput: () => string;
   /** 最近一次读入的来源标注（「MESSAGE_SENT 锚点 #id」/「最新用户楼」/「未取到」）。 */
   lastReadSource: () => string;
+  /** 最近一次写回状态（命中 / 未定位已直通）。 */
+  lastWriteBack: () => string;
 }
 
 /** 我们写回的文本里带的标记，避免二次清洗（幂等）。 */
@@ -107,6 +109,27 @@ export function shouldSkipCleanse(text: string): boolean {
   if (t.length === 0) return true;
   if (t.includes(CLEANSED_MARKER)) return true;
   return false;
+}
+
+/** 写回定位前缀长度（docs/08 B：原话前 10 字）。 */
+export const WRITE_BACK_PREFIX_LEN = 10;
+
+/**
+ * 定位写回目标（docs/08 B，不能用内容全等）：
+ * 从后往前找第一条 role==='user' 且文本包含「原话前 10 字」的消息。
+ * 未命中返回 -1（调用方直通并在自检标注）。
+ */
+export function findWriteBackIndex(list: readonly SendingMessageLike[], rawInput: string): number {
+  const prefix = rawInput.trim().slice(0, WRITE_BACK_PREFIX_LEN);
+  if (prefix.length === 0) return -1;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    if (!m) continue;
+    if (m.role !== 'user' && m.is_user !== true) continue;
+    const text = messageText(m);
+    if (text.includes(prefix)) return i;
+  }
+  return -1;
 }
 
 /**
@@ -148,6 +171,8 @@ export function installPromptInterceptors(
   let lastReadInputText = '';
   /** 最近一次读入来源（取证可见）。 */
   let lastReadSourceText = '';
+  /** 最近一次写回状态（取证可见：「命中 #id」/「未定位到写回目标，已直通」）。 */
+  let lastWriteBackStatus = '';
 
   /** 数组结构摘要（取证：owner 一眼看到实际结构）。 */
   const arrayShape = (arr: unknown): string => {
@@ -257,9 +282,10 @@ export function installPromptInterceptors(
       try {
         const outcome = await handler(raw, eventName);
         if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
-          // 写回目标：prompt 数组里最后一条 role:user（此时它承载的是最终提示词，改它即改发给模型）。
+          // 写回定位（docs/08 B）：不能用内容全等（chat 原始 mes 会经用户正则、文件内容、
+          // reasoning 追加才进 prompt 数组）→ 按「倒数第一条 role:user 且 content 含原话前 10 字」定位。
           const list = Array.isArray(arr) ? (arr as SendingMessageLike[]) : [];
-          const writeIdx = findLastUserIndex(list);
+          const writeIdx = findWriteBackIndex(list, raw);
           if (writeIdx >= 0) {
             setMessageText(list[writeIdx], outcome.finalInput);
             handledRaws.add(raw);
@@ -268,12 +294,15 @@ export function installPromptInterceptors(
               const oldest = handledRaws.values().next().value;
               if (typeof oldest === 'string') handledRaws.delete(oldest);
             }
+            lastWriteBackStatus = `命中 #${writeIdx}（已改写 ${outcome.finalInput.length} 字）`;
             record(eventName, `已改写 prompt 数组 #${writeIdx} → ${outcome.finalInput.length} 字`);
           } else {
-            // prompt 数组没有 role:user 可改（异常）：仅记录清洗结果，不阻塞。
-            record(eventName, `清洗完成但 prompt 数组无可写用户消息（${shape}），无法改写（结果 ${outcome.finalInput.length} 字）`);
+            // 未定位到写回目标 → 直通（不猜、不乱改），自检标注。
+            lastWriteBackStatus = '未定位到写回目标，已直通';
+            record(eventName, `未定位到写回目标（原话前 10 字无 role:user 命中），已直通`);
           }
         } else {
+          lastWriteBackStatus = `未改写（${outcome.error ?? '直通原输入'}）`;
           record(eventName, `未改写（${outcome.error ?? '直通原输入'}）`);
         }
       } catch (err) {
@@ -318,18 +347,13 @@ export function installPromptInterceptors(
     { preferLast: true },
   );
 
-  // ③ 数据组装后 —— 备选改写点（generate_data.prompt: SendingMessage[]）。
-  //   保留理由（docs 说明）：部分宿主/版本可能在 PROMPT_READY 后重新组装数组；
-  //   ③ 更接近实际送入 LLM 的数组。同样返回 promise + 硬超时。
-  attach(
-    EVENTS.GENERATE_AFTER_DATA,
-    (payload) => {
-      const data = payload as { prompt?: unknown; dry_run?: boolean } | null;
-      if (!data || data.dry_run) return;
-      return cleanseMessageArray(data.prompt, EVENTS.GENERATE_AFTER_DATA);
-    },
-    { preferLast: true },
-  );
+  // ③ 数据组装后 —— **仅观测**（docs/08 重大修正：它晚于 PROMPT_READY、改的是同批数据的副本，
+  //   再写回会造成双重改写 → 不写回，只记录）。
+  attach(EVENTS.GENERATE_AFTER_DATA, (payload) => {
+    const data = payload as { prompt?: unknown; dry_run?: boolean } | null;
+    if (!data || data.dry_run) return;
+    record(EVENTS.GENERATE_AFTER_DATA, `观测（不写回）：prompt 数组 ${arrayShape(data.prompt)}`);
+  });
 
   // ④ 命令后生成前（观测；不返回 promise）
   attach(EVENTS.GENERATION_AFTER_COMMANDS, (payload) => {
@@ -347,5 +371,6 @@ export function installPromptInterceptors(
     lastHitEvent: () => lastHit,
     lastReadInput: () => lastReadInputText,
     lastReadSource: () => lastReadSourceText,
+    lastWriteBack: () => lastWriteBackStatus,
   };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CLEANSED_MARKER,
   findLastUserIndex,
+  findWriteBackIndex,
   installPromptInterceptors,
   messageText,
   setMessageText,
@@ -102,6 +103,25 @@ describe('findLastUserIndex / shouldSkipCleanse / messageText / setMessageText',
     expect(m.content).toBe('新文本');
     expect(m.mes).toBe('新文本');
   });
+
+  it('findWriteBackIndex：从后往前找含原话前 10 字的 role:user', () => {
+    const list: SendingMessageLike[] = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: '旧的一句无关话' },
+      { role: 'user', content: '我尝试撬开这扇木门（经正则）' },
+      { role: 'assistant', content: '回覆' },
+    ];
+    expect(findWriteBackIndex(list, '我尝试撬开这扇木门')).toBe(2);
+  });
+
+  it('findWriteBackIndex：未命中返回 -1（调用方直通）', () => {
+    const list: SendingMessageLike[] = [{ role: 'user', content: '完全不相干' }];
+    expect(findWriteBackIndex(list, '我尝试撬门')).toBe(-1);
+  });
+
+  it('findWriteBackIndex：空原话返回 -1', () => {
+    expect(findWriteBackIndex([{ role: 'user', content: 'x' }], '   ')).toBe(-1);
+  });
 });
 
 describe('getGlobalFn / registerEvent — 保留兼容探测', () => {
@@ -130,26 +150,39 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     expect(attached).toContain('GENERATION_AFTER_COMMANDS');
   });
 
-  it('chat_completion_prompt_ready（首选改写点）改写 prompt 数组里最后一条用户消息，且 emit await 等到完成', async () => {
+  it('chat_completion_prompt_ready（首选写回点）按前缀定位改写，且 emit await 等到完成', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = okHandler('润色后');
-    installPromptInterceptors(channel, thMock, handler);
+    const handle = installPromptInterceptors(channel, thMock, handler);
     const chat = [
       { role: 'system', content: 'sys' },
-      { role: 'user', content: '原话' },
+      { role: 'user', content: '我尝试撬门（经正则处理后）' },
     ];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    // 原话来自 thMock.getChatMessages（「我尝试撬门」），写回 prompt 数组最后一条 user
+    // 原话来自 thMock.getChatMessages（「我尝试撬门」），按前缀定位到含原话的 user 条
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
     expect(chat[1].content).toBe('润色后');
+    expect(handle.lastWriteBack()).toContain('命中');
   });
 
-  it('generate_after_data（备选改写点）同样可改写', async () => {
+  it('写回未命中（prompt 数组无含原话前缀的 user 条）→ 直通 + 自检标注', async () => {
     const channel = stubChannel() as TestChannel;
-    installPromptInterceptors(channel, thMock, okHandler('改过了'));
-    const prompt = [{ role: 'user', content: '原文' }];
+    const handle = installPromptInterceptors(channel, thMock, okHandler('润色后'));
+    const chat = [{ role: 'user', content: '完全不相干的内容' }];
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(chat[0].content).toBe('完全不相干的内容'); // 未改写
+    expect(handle.lastWriteBack()).toContain('未定位');
+  });
+
+  it('generate_after_data 只观测、不写回（避免双重改写）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = okHandler('改过了');
+    installPromptInterceptors(channel, thMock, handler);
+    const prompt = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('generate_after_data', { prompt, dry_run: false });
-    expect(prompt[0].content).toBe('改过了');
+    // 不写回、不调清洗 handler
+    expect(prompt[0].content).toBe('我尝试撬门');
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('dryRun 的生成不改写（避免污染试算）', async () => {
@@ -181,7 +214,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       return { cleansed: true, rawInput: 'a', finalInput: 'b', sourceEvent: 'x' };
     });
     installPromptInterceptors(channel, thMock, slowHandler);
-    const chat = [{ role: 'user', content: '原' }];
+    const chat = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(resolved).toBe(true);
     expect(chat[0].content).toBe('b');
@@ -253,16 +286,16 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     installPromptInterceptors(channel, thMock, handler);
 
     // 首选事件（原话来自 thMock =「我尝试撬门」）
-    const chat = [{ role: 'user', content: '原话' }];
+    const chat = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(chat[0].content).toBe('洗过-我尝试撬门');
     expect(handler).toHaveBeenCalledTimes(1);
 
-    // 备选事件——同一原话（handledRaws 键 =「我尝试撬门」），应跳过
-    const prompt = [{ role: 'user', content: '原话' }];
+    // 备选事件（现为仅观测）——同一原话，不调 handler
+    const prompt = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('generate_after_data', { prompt, dry_run: false });
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(prompt[0].content).toBe('原话'); // 未被重复改写
+    expect(prompt[0].content).toBe('我尝试撬门'); // 未被重复改写
   });
 
   it('幂等：MESSAGE_SENT（新回合）清空集合后，相同原话可再次清洗', async () => {
@@ -277,13 +310,13 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     );
     installPromptInterceptors(channel, thMock, handler);
 
-    const chat1 = [{ role: 'user', content: '原话' }];
+    const chat1 = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('chat_completion_prompt_ready', { chat: chat1, dryRun: false });
     expect(handler).toHaveBeenCalledTimes(1);
 
     // 新一回合：MESSAGE_SENT 清空集合
     await channel.emit('message_sent', 1);
-    const chat2 = [{ role: 'user', content: '原话' }];
+    const chat2 = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('chat_completion_prompt_ready', { chat: chat2, dryRun: false });
     expect(handler).toHaveBeenCalledTimes(2);
   });
@@ -302,7 +335,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     // message_sent：记录 chat_id=5（锚点）；thMock.getChatMessages(5) 返回「我尝试撬门」
     await channel.emit('message_sent', 5);
     // PROMPT_READY：原话从 chat 数组按锚点取到「我尝试撬门」
-    const chat = [{ role: 'user', content: '' }];
+    const chat = [{ role: 'user', content: '我尝试撬门' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
     expect(handle.lastReadInput()).toBe('我尝试撬门');
@@ -329,11 +362,12 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
         sourceEvent: 'x',
       }),
     );
-    installPromptInterceptors(channel, thMock, handler);
-    // prompt 数组里用户消息 content 是占位（空），原话仍从 chat 取到「我尝试撬门」
+    const handle = installPromptInterceptors(channel, thMock, handler);
+    // prompt 数组里用户消息不含原话前缀 → 原话仍从 chat 取到，但写回未命中→直通
     const chat = [{ role: 'user', content: '' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
+    expect(handle.lastWriteBack()).toContain('未定位');
   });
 
   it('原话来自 chat 数组（getChatMessages），即使 prompt 数组是 mes 形态也写回 mes', async () => {
@@ -347,8 +381,8 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       }),
     );
     installPromptInterceptors(channel, thMock, handler);
-    // prompt 数组用 mes 形态（chat 数组形态），原话仍从 chat 取（「我尝试撬门」），写回 mes
-    const chat = [{ is_user: true, mes: '我翻过围墙' }];
+    // prompt 数组用 mes 形态且含原话前缀，写回 mes
+    const chat = [{ is_user: true, mes: '我尝试撬门' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
     expect(chat[0].mes).toBe('洗过-我尝试撬门');

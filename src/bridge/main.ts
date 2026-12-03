@@ -327,6 +327,7 @@ export function startStorytellerBridge(
           ...selfCheck,
           lastReadInput: intercept?.lastReadInput() ?? '',
           lastReadSource: intercept?.lastReadSource() ?? '',
+          lastWriteBack: intercept?.lastWriteBack() ?? '',
         };
       }
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data' || rec.event === 'message_sent') {

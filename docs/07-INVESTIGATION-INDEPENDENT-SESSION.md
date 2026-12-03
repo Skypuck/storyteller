@@ -192,7 +192,7 @@ ge = e(t.MESSAGE_SENT, (...) => { ... });
 |---|---|---|---|
 | `eventOn`（全局函数） | 父窗口 / window | 监听酒馆事件（`message_sent` 点发送即触发等） | 狐神抚 `getFn("eventOn")`；官方 iframe/event.d.ts `declare function eventOn` |
 | `tavern_events`（全局常量） | 父窗口 / window | 事件名字典（MESSAGE_SENT / GENERATE_AFTER_DATA / CHAT_COMPLETION_PROMPT_READY…） | 狐神抚 `getFn("tavern_events")`；官方 iframe/event.d.ts |
-| `generateRaw`（全局函数） | 父窗口 / window | 静默子会话（自定义 ordered_prompts / custom_api / should_silence / max_chat_history）——**清洗子会话主通道** | 狐神抚 `ssGenerateRaw` → `getFn("generateRaw")`；官方 function/generate.d.ts |
+| `generateRaw` | **TavernHelper 真实成员**（`@types/function/index.d.ts` readonly generateRaw；`src/function/index.ts` getTavernHelper 返回它） | 静默子会话（ordered_prompts / custom_api / should_silence / max_chat_history）——**清洗子会话主通道** | Linger 裁定 + docs/08 最终版（狐神抚 ssGenerateRaw 用 getFn("generateRaw") 是因为它在 iframe；TavernHelper 上也真实存在） |
 | `generate`（全局/TavernHelper 均有） | 父窗口 / window + TavernHelper | 用当前预设生成 | 官方 function/index.d.ts |
 | `getChatMessages` | TavernHelper | 读消息（MESSAGE_SENT 时拿刚发的用户文本） | 狐神抚 `getFn("getChatMessages")`；官方 |
 | `getLastMessageId` | TavernHelper | 最新楼层号 | 狐神抚 |
@@ -203,7 +203,11 @@ ge = e(t.MESSAGE_SENT, (...) => { ... });
 关键事实：**狐神抚的拦截是「全局 eventOn 监听 message_sent + 全局 generateRaw 静默清洗 + getChatMessages 读消息」，清洗子会话与事件都走全局函数**。
 
 ### 11.3 本次落地调整
-- `cleanse-session.ts`：`generateRaw` 从 `TavernHelper.generateRaw`（不存在）改为 **`getGlobalFn("generateRaw")`**（全局，狐神抚同款）；失败抛错由调用方放行原输入。
-- 事件注册继续走 `events.ts` 的 `registerEvent`（全局 eventOn）。
-- 挂载点保持 `message_sent` 最前端（狐神抚实证的发送时钩子）+ 提示词组装事件改消息数组。
+- `cleanse-session.ts`：`generateRaw` 从 `getGlobalFn("generateRaw")`（误改，扩展主窗口拿不到）**改回 `TavernHelper.generateRaw`**（Linger 裁定 2026-12-05：TavernHelper.generateRaw 是真实成员）。
+- 事件注册：`getGlobalFn('eventOn')` 在扩展主窗口**恒 undefined**（docs/08 实证：eventOn 只在助手脚本 iframe 里注入）→ 注册全失败。**通道 A/B 二选一由 owner 拍板，拍板前不改事件实现。**
+- 挂载点：`message_sent` 只做「记录发送意图」（此时提示词未组装，改 chat 时序不可靠）；真正改写点候选 `GENERATE_AFTER_DATA` / `CHAT_COMPLETION_PROMPT_READY`（docs/08 结论）。
 - 单测 73 全绿；自检区显示事件注册成功/失败 + 每事件触发计数。
+
+### 11.4 勘误（2026-12-05，Linger 裁定）
+- 11.2 表内「generateRaw 全局函数」**错误**：`TavernHelper.generateRaw` 真实存在，清洗子会话走它；`getGlobalFn('generateRaw')` 在扩展主窗口拿不到，会恒失败。
+- 「eventOn 是父窗口/window 全局函数、狐神抚实证可用」**前提缺漏**：狐神抚能取到是因为它是**助手脚本（iframe）**；ST 扩展通道跑在主窗口，`getGlobalFn('eventOn')` 恒 undefined（docs/08 结论一）。

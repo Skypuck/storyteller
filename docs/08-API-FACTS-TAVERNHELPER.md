@@ -1,0 +1,185 @@
+# 技术取证：JS-Slash-Runner（酒馆助手）可用 API 与「发送前拦截」真实挂载点
+
+> 作者：Storyteller Investigator ｜ 日期：2026-12-05（据源码仓库 HEAD 326fb95b5dad16594e8f39bdafe325ee59fbb64f，2026-12-03 发布）
+> 性质：取证结论（一手材料：助手源码 + 官方类型 + 龙血玄黄源码 + 狐神抚预设内嵌脚本），供 Storyteller Dev 实现时遵循。
+> 关联：docs/07（此前调查，部分结论在此修正）、docs/09-ARCHITECTURE-AUDIT.md（架构审计）。
+
+---
+
+## 问题
+
+Storyteller（酒馆扩展）在酒馆里「用户点发送 → 生成前」拦截不到任何事件：先后挂了 `chat_completion_prompt_ready` / `generate_after_data`（小写）和 `GENERATION_AFTER_COMMANDS`（大写），一次都没触发；自检区事件触发次数 0、状态一直「待清洗」，owner 实测「点发送后直接进入主模型回合」。
+
+### 核心现象（跨版本稳定复现，2026-12-05 owner 最新实测原文）
+
+- 「我的检查是没有任何数字涨。状态一直是待清洗。事件触发次数是没有收到事件。也没有事件收到。」
+- 「仍然是直接进入了主会话的模型回合。」
+
+即：**发送后拦截依然完全没生效**——事件触发次数 0、状态停在「待清洗」、消息直接进主模型回合。此现象跨多个版本稳定复现，是本次取证必须解释的第一事实。
+
+要回答：
+1. JS-Slash-Runner 实际可用的 API 清单（`window.TavernHelper` 或其它全局上真实存在哪些成员），特别是发送前/生成前可介入的接口；
+2. 事件名的准确写法与触发时机；
+3. 参考项目（龙血玄黄、狐神抚）实际怎么注册发送拦截；
+4. 「发送 → 拦截 → 独立会话清洗 → 掷骰 → 改写后交给主模型生成」唯一/最可行的挂载点。
+
+---
+
+## 结论（先给答案）
+
+**事件一个都收不到的直接根因（已实证）：Storyteller 的扩展包（manifest.json 通道）运行在酒馆主窗口里，而酒馆助手提供的 `eventOn` 全局函数只在「助手创建的脚本 iframe」里存在。主窗口没有 `window.eventOn` 这个全局，`getGlobalFn('eventOn')` 返回 undefined → `registerEvent` 一律返回 null → 四个事件全部注册失败 → 当然 0 触发。**
+
+证据链（每一条都有文件+行号）：
+- 助手把 `eventOn` 挂成 iframe 全局：`src/iframe/predefine.js` 第 9-13 行 `result = result.merge(...Object.entries(window.parent.TavernHelper._bind).map(([key,value]) => ({[key.replace('_','')]: value.bind(window)})))` —— **只发生在脚本 iframe 里**，主窗口没有这一步；
+- `@types/iframe/event.d.ts` 的 `declare function eventOn(...)` 属于 **iframe 类型声明**（`@types/iframe/` 目录），不是主窗口全局；
+- `@types/function/index.d.ts` 的 `interface Window { TavernHelper: {...} }` **没有 eventOn 成员**（TavernHelper 对象上确实没有 eventOn）；
+- Storyteller 的 `src/bridge/extension-entry.ts` 走的是 **ST 扩展安装通道**（manifest.json → 根 index.js），按 README 方式 A 安装时运行在**主窗口**——此时 `getGlobalFn('eventOn')` 只能得到 undefined；
+- 狐神抚预设内嵌脚本能收到 `message_sent`，是因为它**是酒馆助手的「脚本」**，被助手装进 iframe（`src/panel/script/iframe.ts` 的 `createSrcContent` 明确把 `predefine.js` 塞进每个脚本 iframe），所以它的 `eventOn` 存在。**Storyteller 的扩展包不是助手脚本，没有这个 iframe 环境。**
+
+**其次（第二层根因）：就算把事件挂上了，`message_sent` 这类「发送事件」在事件源里是 `SillyTavern.eventSource` 发的，助手的 `eventOn` 只是包了一层 `eventSource.on`。扩展模式想收酒馆事件，正确入口是 `SillyTavern.getContext().eventSource`（龙血玄黄、狐神抚都是这么收的），不是虚构的全局 eventOn。**
+
+**唯一/最可行挂载点结论（落到实现）**：
+
+| 方案 | 可行性 | 依据 |
+|---|---|---|
+| **A. 扩展模式收 `SillyTavern.getContext().eventSource`（推荐，能真正收事件）** | ✅ 与龙血玄黄插件模式、狐神抚 getCtx() 完全一致；事件在「用户点发送」那一刻（`MESSAGE_SENT`）或「提示词组装后、发送前」（`GENERATE_AFTER_DATA` / `CHAT_COMPLETION_PROMPT_READY`）触发 | 龙血玄黄 `init.ts`；狐神抚 `getCtx()` |
+| B. 改走「酒馆助手脚本」通道（把 Storyteller 做成助手的一个脚本/前端） | ✅ 有全局 eventOn / tavern_events / generateRaw；但**不是现在的扩展通道**，需要换安装形态 | 助手 `predefine.js`、`script/iframe.ts` |
+| C. 包 `TavernHelper.generate`（不是 generateRaw）改写 options | ⚠️ 只拦「卡片/第三方主动调助手生成」的请求，**不拦用户点发送的主生成流程**；主聊天发送不走 generate/generateRaw | docs/07 §九实测 + 本取证 |
+| D. 包宿主 `eventSource.emit` + AbortError 中止重发（龙血玄黄「发送门」） | ⚠️ 复杂、侵入宿主事件源，仅当前两条路都不够时再上 | 龙血玄黄 `plot-send-event-gate.ts` |
+
+**给 Dev 的最短可行路径**：`main.ts` / `events.ts` 的事件注册入口从「取全局 `eventOn`」改成「取 `SillyTavern.getContext().eventSource`（`eventSource.on`）+ 事件名用 `eventTypes` 常量或官方枚举字符串」，挂 `GENERATE_AFTER_DATA`（拿到 `generate_data.prompt: SendingMessage[]` 原地改最后一条用户消息）或 `CHAT_COMPLETION_PROMPT_READY`（改 `event_data.chat`）。这两者在「提示词组装后、真正发送前」触发，且**可以原地改写消息数组**——正是「清洗 → 掷骰 → 改写 → 交给主模型」的挂点。`MESSAGE_SENT` 也在点发送那一刻触发，但那一刻消息已入 chat、主模型尚未组装提示词，适合「记录发送意图」不适合「改写输入」。注意：主模型组装提示词后 `GENERATE_AFTER_DATA` 仍可改 `prompt` 数组，但要在宿主读走之前同步改完（回调内同步执行，别 await 清洗）。
+
+> ⚠️ 重要：以上「挂 eventSource」属于 **SillyTavern 原生事件源**（`SillyTavern.getContext().eventSource`），与 AGENTS.md §2.5「不读、不尊重、不兼容原生酒馆实现」存在**冲突**。但这是**当前架构（ST 扩展通道）下唯一能收到发送事件的事实路径**——助手在扩展模式下没有提供别的「发送前拦截」API（TavernHelper 对象上无 eventOn、无拦截钩子；injectPrompts 只能注入不能拦；generate/generateRaw 不覆盖主发送）。二选一：① 改架构把 Storyteller 变成助手脚本（走 iframe 全局 eventOn，完全合规 §2.5，但要重做安装形态与 UI 挂载）；② 保留扩展通道、接受「经 `SillyTavern.getContext().eventSource` 收事件」这一事实妥协并在 AGENTS.md / ADR 里明确豁免（龙血玄黄插件模式就是这么干的）。**本取证不替 owner 拍板，两条路都已给出证据。**
+
+---
+
+## 一、`window.TavernHelper` 真实成员（官方类型 @types/function/index.d.ts，源码 src/function/index.ts 一致）
+
+`window.TavernHelper` 是**对象**，成员（按源码 `getTavernHelper()` 返回对象逐项）：`_th_impl`、`_bind`（供 iframe 绑定）、`audio*`、`builtin`、`character*`、`chat_message*`、`displayed_message*`、`extension*`、`file*`、`import_raw*`、`inject`（`injectPrompts`/`uninjectPrompts`）、`generate`（`generate`/`generateRaw`/`getModelList`/`getProxyPresetNames`/`stopGenerationById`/`stopAllGeneration`）、`global*`、`lorebook*`、`macro_like*`、`persona*`、`preset*`、`raw_character*`、`script*`、`slash`（`triggerSlash`）、`tavern_regex*`、`util*`、`variables*`、`version*`、`worldbook*`。
+
+**关键否定事实：TavernHelper 对象上没有 `eventOn` / `eventOnce` / `eventEmit` / `eventMakeLast` / `tavern_events` 这几个「事件 API」**（`@types/function/index.d.ts` 全文无；源码 `src/function/index.ts` 返回对象无；`_bind` 里有 `_eventOn` 等，但那是给 iframe 绑定用的私有绑定表，不是 TavernHelper 的公开成员）。
+
+**可用于「生成/发送」的 TavernHelper 成员**（官方类型 + 源码）：
+
+| 成员 | 签名（类型定义出处） | 作用 / 时机 |
+|---|---|---|
+| `TavernHelper.generate(config)` | `@types/function/generate.d.ts`：`generate(config: GenerateConfig & { should_return_reasoning?: false; tools?: [] \| undefined }): Promise<string>`；config 含 `user_input?` / `should_stream?` / `should_silence?` / `image?` / `overrides?` / `injects?` / `max_chat_history?` / `custom_api?` | 用**当前预设**生成一段文本（可作独立子会话；静默用 `should_silence`）。会依次发 iframe 事件 GENERATION_REQUESTED → GENERATION_STARTED → (流式) → GENERATION_ENDED |
+| `TavernHelper.generateRaw(config)` | 同上：config 额外支持 `ordered_prompts?`（自定义提示词顺序），`custom_api?` 可指定轻量模型 | 自定义提示词顺序的静默子会话——**清洗子会话主通道**（docs/07 已确认） |
+| `TavernHelper.injectPrompts(prompts, options?)` | `@types/function/inject.d.ts`：`(prompts: InjectionPrompt[], options?: {once?}) => { uninject: () => void }`；`InjectionPrompt = { id; position: 'in_chat'\|'none'; depth; role; content; filter?; should_scan? }` | 注入提示词（`position:'in_chat'` 进聊天、发给 AI）——**展示层/注入**，不是拦截 |
+| `TavernHelper.uninjectPrompts(ids)` | 同文件 | 取消注入 |
+| `TavernHelper.getChatMessages(range)` | `@types/function/chat_message.d.ts` | 读消息 |
+| `TavernHelper.setChatMessages / createChatMessages / deleteChatMessages / rotateChatMessages` | 同文件 | 改写/创建/删除消息（可把清洗结果写回楼层） |
+| `TavernHelper.getLastMessageId()` | `@types/function/util.d.ts` | 最新楼层号 |
+| `TavernHelper.triggerSlash(cmd)` | `@types/function/slash.d.ts` | 执行 slash 命令 |
+| `TavernHelper.getTavernHelperVersion / getTavernVersion` | `@types/function/version.d.ts` | 版本自检 |
+
+**「事件 API」只在 iframe 全局，不在 TavernHelper**：`@types/iframe/event.d.ts`（iframe 专属）声明全局函数 `eventOn` / `eventOnce` / `eventEmit` / `eventEmitAndWait` / `eventMakeFirst` / `eventMakeLast` / `eventRemoveListener` / `eventClearEvent` / `eventClearListener` / `eventClearAll` + 全局常量 `iframe_events`、`tavern_events`。**这些只有在酒馆助手创建的脚本 iframe 里才存在**（`src/iframe/predefine.js` 把 `_bind` 里的 `_eventOn` 等绑定到 iframe 的 `window`）。主窗口 `window` 上没有 `eventOn`（助手源码全仓库无任何 `window.eventOn = ...` 或 `globalThis.eventOn = ...` 赋值）。
+
+---
+
+## 二、事件名准确写法（官方枚举原文，来自 `src/function/event.ts` 的 `tavern_events` 常量）
+
+**大小写是混用的，这是设计事实**：蛇形小写为主，`GENERATION_AFTER_COMMANDS` 是**全大写**（值就是 `'GENERATION_AFTER_COMMANDS'`），个别是驼峰（`charManagementDropdown`、`characterDeleted`）。
+
+与本项目相关的准确写法（枚举键 → 值）：
+
+| 键 | 值（字符串） | 触发时机（结合 ST 源码行为 + 助手类型注释） |
+|---|---|---|
+| `MESSAGE_SENT` | `'message_sent'` | **用户点发送、消息已创建/入数组后**触发（最前端，但消息已落楼） |
+| `MESSAGE_RECEIVED` | `'message_received'` | 消息接收（含 quiet/regenerate/impersonate/continue/swipe 等类型） |
+| `USER_MESSAGE_RENDERED` | `'user_message_rendered'` | 用户楼层渲染完成后（**晚**，主模型可能已开始） |
+| `GENERATE_BEFORE_COMBINE_PROMPTS` | `'generate_before_combine_prompts'` | 提示词合并前 |
+| `GENERATE_AFTER_COMBINE_PROMPTS` | `'generate_after_combine_prompts'` | 提示词合并后（`result: {prompt: string; dryRun}`）——可原地改 `result.prompt` |
+| `GENERATE_AFTER_DATA` | `'generate_after_data'` | 数据组装后（`generate_data: {prompt: SendingMessage[]}`，`dry_run`）——**可改消息数组，生成前** |
+| `CHAT_COMPLETION_PROMPT_READY` | `'chat_completion_prompt_ready'` | 聊天补全提示词就绪（`event_data: {chat: SendingMessage[]; dryRun}`）——**可改 chat 数组，生成前** |
+| `CHAT_COMPLETION_SETTINGS_READY` | `'chat_completion_settings_ready'` | 补全设置就绪（`generate_data.messages` 等） |
+| `GENERATION_AFTER_COMMANDS` | `'GENERATION_AFTER_COMMANDS'` | **Slash 命令处理后、生成前**（`(type, option, dry_run)`）——观测用，无消息数组可改 |
+| `GENERATION_STARTED` | `'generation_started'` | 生成开始（`(type, option, dry_run)`） |
+| `GENERATION_ENDED` | `'generation_ended'` | 生成结束（`message_id`） |
+| `GENERATION_STOPPED` | `'generation_stopped'` | 生成停止 |
+
+关键澄清（对应本项目之前挂的四个名字）：
+- `chat_completion_prompt_ready` ✅ 真实存在（值对），是**提示词就绪后、发送前**，可改 chat；
+- `generate_after_data` ✅ 真实存在（值对），是**数据组装后、发送前**，可改 prompt 数组；
+- `GENERATION_AFTER_COMMANDS` ✅ 真实存在（键与值都是大写），但回调**只有 `(type, option, dry_run)`，没有消息数组**，改不了输入；是观测/注入位点；
+- 所以**事件名本身没写错**。收不到不是名字问题，是**注册入口（eventOn）在主窗口不存在**（结论一）。
+
+---
+
+## 三、参考项目实证
+
+### 3.1 龙血玄黄（github.com/AlbusKen/shujuku，HEAD 4a18861，2026-11-30）
+
+**运行形态**：酒馆插件（manifest.json / src/entry-extension.ts），跑在**主窗口**（`_forceExtensionMode()` 强制插件模式；`runtime-env.ts` 区分 Userscript=iframe 与 Extension=主窗口）。
+
+**发送拦截 = 收宿主事件源 + 事件回调里改写/中止重发**（不是 eventOn，不是 generateRaw 包装）：
+- `src/presentation/bootstrap/init.ts`：
+  - L624 `SillyTavern_API_ACU.eventSource.on(SillyTavern_API_ACU.eventTypes.MESSAGE_SENT, async (messageId) => recordLastUserSend_ACU(messageId))` —— **点发送即记录**（MESSAGE_SENT 收发送意图）；
+  - L942 起 `if (SillyTavern_API_ACU.eventTypes.GENERATION_AFTER_COMMANDS) { ... source.on(eventType, async (type, params, dryRun) => { ... params.prompt = result.finalMessage; ... }) }` —— **在 GENERATION_AFTER_COMMANDS 回调里改写 params.prompt / 输入框 / 楼层**，把规划结果写回；
+  - `installHostEventWaitGate_ACU(source, GENERATE_AFTER_DATA, ...)` / `installPlotSendEventGate_ACU(source, GENERATION_AFTER_COMMANDS)` —— 包一层 `eventSource.emit`：命中目标事件先 await 原 emit，再 `redirectPlotSendEvent_ACU` 于下一任务 `AbortError` 中止本次生成、然后携带规划结果重发（`src/presentation/bootstrap/plot-send-event-gate.ts`）。
+- `src/service/plot/plot-orchestrator.ts`：`extractUserMessageFromOptions_ACU(options)` 从 `options.user_input / prompt / injects[0].content` 取用户消息；`applyPlanningResultToOptions_ACU` 写回 `user_input / prompt / injects`。
+- **子会话**：`src/data/gateways/ai-gateway.ts` 用 `TavernHelper.generateRaw`（`isGenerateRawAvailable_ACU()` 检测）跑规划子会话；**独立会话清洗/规划 = TavernHelper.generateRaw，主发送拦截 = 宿主 eventSource + GENERATION_AFTER_COMMANDS 回调改写 + 发送门中止重发**。
+
+**结论：龙血玄黄在插件（主窗口）模式下，收发送事件用的是 `SillyTavern.getContext().eventSource`（原生事件源），不是助手的 eventOn。** 它包 generate/generateRaw 只拦「卡片/第三方主动调助手」的请求，不拦主聊天发送。
+
+### 3.2 狐神抚预设（E:\Storyteller\reference\preset-v19.7.7-fox.json）
+
+**运行形态**：预设内嵌的酒馆助手**脚本**（`extensions.tavern_helper.scripts` 数组，2 条）→ 助手把脚本内容包进 iframe 运行（`src/panel/script/iframe.ts` `createSrcContent`：`<script src=parent_jquery> <script src=predefine> <script type=module>${content}</script>`）。
+
+**拦截机制**（脚本 `🦊玄狐・狐神撫` content，`getFn` 段）：
+```js
+let D, R;
+try { D = window.parent !== window ? window.parent : window; R = D.document; } catch (e) { D = window; R = document; }
+function getFn(e) { return D?.[e] || window?.[e]; }
+const eventOn = (...e) => getFn("eventOn")?.(...e);
+...
+const K = getFn("tavern_events") || { GENERATION_STARTED: "generation_started", ... };
+```
+- **它是 iframe 脚本，所以 `eventOn` 能取到**（`predefine.js` 在 iframe 里注入的全局）。
+- 另有 **agent-marker-guard 段**（content 开头）用的是 `getTopWin()?.SillyTavern?.getContext?.()` 拿 `eventSource`/`eventTypes`，`t.on?.(o, fixNow)` 挂 `APP_READY / OAI_PRESET_CHANGED_AFTER / CHAT_COMPLETION_SETTINGS_READY / CHAT_COMPLETION_PROMPT_READY / GENERATION_STARTED` 等——**也走 getContext().eventSource**。
+- 预设主脚本大量用 `getFn("generateRaw")` 做静默子会话（狐裁/狐忆）。
+
+**结论：狐神抚两条腿都走——iframe 里有全局 eventOn（因为它是助手脚本），主逻辑也大量用 `SillyTavern.getContext().eventSource`。** docs/07 §十/§十一把狐神抚当成「全局 eventOn 可行」的样板，**忽略了它之所以有 eventOn 是因为它运行在助手 iframe 里**；这个前提对 ST 扩展通道的 Storyteller 不成立。
+
+---
+
+## 四、对 Storyteller 的影响（给 Dev 的实现约束）
+
+1. **事件注册入口必须换**：扩展模式下 `getGlobalFn('eventOn')` 恒为 undefined，`registerEvent` 全失败。改成 `SillyTavern.getContext().eventSource`（`eventSource.on` / `makeLast` / `once`），事件名用 `SillyTavern.getContext().eventTypes` 或本取证第二节的枚举字符串。
+2. **挂载点取舍（按「发送 → 拦截 → 清洗 → 掷骰 → 改写 → 主模型」目标）**：
+   - 首选 **`GENERATE_AFTER_DATA`（`generate_after_data`）**：回调 `(generate_data, dry_run)`，`generate_data.prompt` 是 `SendingMessage[]`，**含最后一条用户消息**，可在宿主读走前**同步**改写 `prompt[i].content`（替换为清洗后输入）。注意 dry_run 时不动。
+   - 次选 **`CHAT_COMPLETION_PROMPT_READY`（`chat_completion_prompt_ready`）**：`event_data.chat` 同理可改，且它在补全设置就绪后、更接近发送前；与 `GENERATE_AFTER_DATA` 二选一即可，不必重复挂。
+   - **`MESSAGE_SENT` 只用于记录发送意图/拿新消息文本，不是改写点**（此时提示词未组装，改 chat 数组后续不生效；且 ST 在 MESSAGE_SENT 后自己再读 chat 组装，行为不可靠）。
+   - **`GENERATION_AFTER_COMMANDS` 回调无消息数组**，只能观测/注入（injectPrompts），不能做「清洗改写输入」。
+3. **清洗子会话保持 `getGlobalFn('generateRaw')` 或 `TavernHelper.generateRaw`**：脚本/扩展模式都拿得到（TavernHelper 对象上有 generateRaw），做静默独立会话是对的；**不要**用它做发送拦截（docs/07 §九已实证主发送不走它）。
+4. **自检区要能区分「注册失败」与「注册成功不触发」**：现在 `attached.length===0` 全归为失败，但对 eventSource 通道，注册本身几乎不会失败（on 总是可用），重点是显示**每个事件是否被宿主真的派发**（计数）。建议把「事件注册」一行改成「事件源：eventSource / 已挂事件列表」。
+5. **架构层面二选一（见结论）**：改造成助手脚本（走 iframe 全局 eventOn，完全符合 AGENTS.md §2.5）或扩展通道 + eventSource 豁免（龙血玄黄同款）。**本取证结论不替你拍板**；若走 eventSource，请在 AGENTS.md/ADR 里明示这是「事实妥协」而非「兼容原生」。
+
+---
+
+## 傻瓜版取证动作（owner 无编程经验，先看界面，F12 备用）
+
+**第 1 步（零 F12，先看自检区）**：刷新酒馆页面后，看右上角浮窗的「自检」区，把**「最近一次事件收到」那一行的文字原样发给调查员**。
+- 预期当前版本显示：`事件注册：失败（无全局 eventOn / 事件名不识别）`（藏在那一行里，L180-184 + L321-326 的实现）。
+- 若显示「失败」→ 直接确认根因 = **注册失败**（扩展模式主窗口没有全局 eventOn，docs/08 结论一），无需再开控制台。
+- 若显示「成功（…）」但事件计数不涨 → 注册成功但不触发（事件源/通道问题，走第 2 步）。
+
+**第 2 步（必要时一行 console，一次性教会）**：
+1. 按键盘 `F12`（笔记本可能要 `Fn+F12`）；
+2. 点顶部「Console」标签；
+3. 在下方空白处**粘贴这一行**（不要改任何字），按回车：
+```js
+typeof window.TavernHelper + ' | eventOn=' + typeof window.eventOn + ' | parent.eventOn=' + typeof (window.parent && window.parent.eventOn) + ' | ctx.eventSource=' + typeof (window.SillyTavern && window.SillyTavern.getContext && window.SillyTavern.getContext().eventSource)
+```
+4. 把输出的那一行字复制发我。
+- 输出里 `eventOn=undefined` + `parent.eventOn=undefined` → **主窗口扩展模式**（结论一成立，需走 eventSource 或改助手脚本）；
+- 输出里 `eventOn=function` → **其实运行在助手 iframe**（安装方式是方式 B/CDN 全局脚本），现象需要按另一条路解释（此时狐神抚的 eventOn 写法应该成立，需进一步查为何仍 0 触发）。
+
+---
+
+## 仍未核实 / 需要实测确认
+
+1. **本取证基于源码静态阅读**，未在真实酒馆运行。`SillyTavern.getContext().eventSource.on('generate_after_data', cb)` 在当前用户酒馆版本（ST ≥1.13.0）确实派发、回调签名确实 `(generate_data, dry_run)` —— 需要 owner 在酒馆控制台跑一行验证（或按自检区计数验证）。
+2. **ST 具体版本对 `GENERATE_AFTER_DATA` 的 dry_run 支持**（助手类型注释：dry_run 只在 ST 1.13.15+）——若用户 ST 低于 1.13.15，dry_run 参数可能缺失，回调仍可用但判定要容错。
+3. **改 `prompt[i].content` 后宿主是否原样采用**：ST 在 `GENERATE_AFTER_DATA` 之后是否还会对 prompt 数组做深拷贝/序列化（若拷贝则原地改写无效，需改其内部引用或改用 CHAT_COMPLETION_PROMPT_READY 的 chat）。需要实测。
+4. **用户是否还有「方式 B：助手全局脚本」安装的实例**：若用户其实是用 CDN 全局脚本方式装的（README 方式 B），那它**就是助手脚本、在 iframe 里**，全局 eventOn 应该存在——此时现象不符，需确认安装方式。

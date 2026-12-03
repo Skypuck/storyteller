@@ -1,0 +1,71 @@
+/**
+ * ============================================================================
+ * 【骨架·未接线】方式 A：助手脚本身份的事件通道 — src/bridge/channel-iframe.ts
+ * ----------------------------------------------------------------------------
+ * 状态：**骨架，未被任何模块引用，不参与构建**。等 owner 拍板选型后接线。
+ * 依据：docs/08-API-FACTS-TAVERNHELPER.md（Investigator 取证）
+ *   方式 A = 把 Storyteller 做成「酒馆助手脚本」，运行在助手创建的 iframe 里。
+ *   只有这种形态下，全局 eventOn / tavern_events 才存在（src/iframe/predefine.js 注入）。
+ *   完全符合 AGENTS.md §2.5「只走助手，不碰原生酒馆」。
+ * 代价：安装形态要改（不再是 ST 扩展 manifest 通道），UI 挂载点需按 iframe 环境重估。
+ *
+ * 接线方式（拍板后）：
+ *   main.ts 里改一行：import { createEventChannel } from './channel-iframe'
+ *   const channel = createEventChannel();  // 与 channel-eventsource 同接口，二选一
+ * ============================================================================
+ */
+
+import type { EventChannel, EventHandler } from './channel-types';
+
+/**
+ * 助手 iframe 环境的事件通道：直接调全局 eventOn。
+ * 特征：window.eventOn 是函数（由助手 predefine.js 注入）。
+ */
+export function createIframeEventChannel(): EventChannel {
+  const stops: Array<() => void> = [];
+
+  const getEventOn = (): ((event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void) | null => {
+    try {
+      const g = globalThis as Record<string, unknown>;
+      // iframe 里 eventOn 挂在自己的 window 上；兜底再试 parent
+      const self = g['eventOn'];
+      if (typeof self === 'function') {
+        return self as (event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void;
+      }
+      const parent = (g['parent'] as Record<string, unknown> | undefined)?.['eventOn'];
+      if (typeof parent === 'function') {
+        return parent as (event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    kind: 'iframe-eventOn',
+    isAvailable: () => getEventOn() !== null,
+    describe: () => '助手脚本（iframe）· 全局 eventOn',
+    on(eventName: string, handler: EventHandler): boolean {
+      const eventOn = getEventOn();
+      if (!eventOn) return false;
+      try {
+        const ret = eventOn(eventName, handler as (...a: unknown[]) => void);
+        if (ret && typeof ret.stop === 'function') stops.push(() => ret.stop?.());
+        return true;
+      } catch (err) {
+        console.warn(`[Storyteller] iframe 通道注册 ${eventName} 失败：`, String(err));
+        return false;
+      }
+    },
+    dispose: () => {
+      for (const s of stops) {
+        try {
+          s();
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+  };
+}

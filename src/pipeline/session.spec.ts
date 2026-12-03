@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { CleansingSession } from './session';
 import { CleansingTraceSchema, IDLE_CLEANSING_SESSION } from './types';
-import { createFixedDifficultyExtractor } from '../bridge/main';
 import { DEFAULT_BRIDGE_CONFIG } from '../bridge/types';
 import { DiceRequestSchema, DiceResultSchema } from '../kernel/types';
+import { FALLBACK_DIFFICULTY_EXTRACTION, DifficultyExtractor } from '../plugins/d20-adjudicator/types';
+
+/** 测试用固定提取器（避免依赖 bridge/main 的内部实现）。 */
+function fixedExtractor(targetDC: number): DifficultyExtractor {
+  return {
+    id: 'test-fixed-extractor',
+    extract: () => ({
+      expressionType: FALLBACK_DIFFICULTY_EXTRACTION.expressionType,
+      targetDC,
+      advantageState: FALLBACK_DIFFICULTY_EXTRACTION.advantageState,
+      forcedOutcome: FALLBACK_DIFFICULTY_EXTRACTION.forcedOutcome,
+    }),
+  };
+}
 
 /**
  * 清洗会话单元测试 — 覆盖「读说明→初步处理→工具链→组装→返回」全链路与兜底。
@@ -15,7 +28,7 @@ function makeSession() {
     difficulty: DEFAULT_BRIDGE_CONFIG.difficulty,
     targetDC: DEFAULT_BRIDGE_CONFIG.targetDC,
     difficultyLabel: '标准',
-    extractor: createFixedDifficultyExtractor(DEFAULT_BRIDGE_CONFIG),
+    extractor: fixedExtractor(DEFAULT_BRIDGE_CONFIG.targetDC),
   });
 }
 

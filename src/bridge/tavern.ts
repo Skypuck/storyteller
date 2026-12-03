@@ -18,12 +18,17 @@ export interface TavernHelperLike {
   readonly getChatMessages: (range: unknown) => Array<{ message_id: number; role: string; message: string }>;
   readonly getLastMessageId: () => number;
   // displayed_message
-  readonly retrieveDisplayedMessage: (message_id: number) => { append?: (html: string) => unknown } | null;
+  readonly retrieveDisplayedMessage: (message_id: number) =>
+    | { append?: (html: unknown) => unknown }
+    | null;
   // inject
   readonly injectPrompts: (prompts: unknown[], options?: { once?: boolean }) => { uninject?: () => void };
   readonly uninjectPrompts: (ids: string[]) => void;
   // events
-  readonly eventOn: (eventType: string, listener: (messageId?: unknown) => void) => { stop?: () => void };
+  readonly eventOn: (
+    eventType: string,
+    listener: (...args: unknown[]) => void,
+  ) => { stop?: () => void };
   // generate（独立清洗会话需要；可选，缺失时会话抛错由调用方放行）
   readonly generateRaw?: (config: unknown) => Promise<unknown>;
   readonly generate?: (config: unknown) => Promise<unknown>;

@@ -142,6 +142,7 @@ export class CleansingSession implements ICleansingSession {
       const trace: CleansingTrace = CleansingTraceSchema.parse({
         rawInput,
         steps,
+        judgment: null, // 旧版可视化会话不产出结构化判定；真实判定见 bridge/cleanse-session.ts
         finalRequest: diceRequest,
         diceResult,
         promptFragment,

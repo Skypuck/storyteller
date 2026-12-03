@@ -1,6 +1,7 @@
 import { OverlayState, DifficultyChangeHandler } from './types';
 import { describeEntry } from './entries';
 import { ensureContainer } from './containers';
+import { enableDrag } from './drag';
 
 /**
  * ============================================================================
@@ -111,16 +112,16 @@ export function renderOverlay(
 
   const dotColor = inject?.ok === true ? '#7bd88f' : inject?.ok === false ? '#ff7b72' : '#8a93a8';
   const injectLine = inject?.ok === true
-    ? `注入: 已注入 ${inject.chars} 字 · ${inject.rollLabel}`
+    ? `清洗: 已清洗并交给主模型 ${inject.chars} 字 · ${inject.rollLabel}`
     : inject?.ok === false
-      ? '注入: 未生效'
-      : '注入: 待清洗';
+      ? '清洗: 未生效，已直通原输入'
+      : '清洗: 待清洗';
 
   container.innerHTML = `
     <div style="${FLOAT_STYLE}">
-      <div style="display:flex;justify-content:space-between;align-items:center">
+      <div data-st-drag-handle style="display:flex;justify-content:space-between;align-items:center">
         <span style="font-weight:700">Storyteller 清洗器</span>
-        <span>${statusBadge(state)} <button data-st-open-settings title="打开独立设置浮窗" style="background:none;border:none;cursor:pointer;font-size:14px">⚙</button></span>
+        <span>${statusBadge(state)} <button data-st-open-settings title="打开独立设置浮窗" style="background:none;border:none;cursor:pointer;font-size:14px">⚙</button> <button data-st-overlay-close title="关闭" style="background:none;border:none;cursor:pointer;font-size:14px;color:#8a93a8">✕</button></span>
       </div>
       <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:#cfd6e6">
         <span style="width:8px;height:8px;border-radius:50%;background:${dotColor};display:inline-block"></span>
@@ -150,5 +151,15 @@ export function renderOverlay(
   const settingsBtn = container.querySelector<HTMLElement>('[data-st-open-settings]');
   if (settingsBtn && onOpenSettings) {
     settingsBtn.addEventListener('click', onOpenSettings);
+  }
+
+  // 可拖动 + 可关闭（owner UI 要求）。
+  const win = container.firstElementChild as HTMLElement | null;
+  if (win) enableDrag(win);
+  const closeBtn = container.querySelector<HTMLElement>('[data-st-overlay-close]');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      container.style.display = 'none';
+    });
   }
 }

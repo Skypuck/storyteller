@@ -24,6 +24,9 @@ export interface TavernHelperLike {
   readonly uninjectPrompts: (ids: string[]) => void;
   // events
   readonly eventOn: (eventType: string, listener: (messageId?: unknown) => void) => { stop?: () => void };
+  // generate（独立清洗会话需要；可选，缺失时会话抛错由调用方放行）
+  readonly generateRaw?: (config: unknown) => Promise<unknown>;
+  readonly generate?: (config: unknown) => Promise<unknown>;
   // extensions（检测助手自身）
   readonly getTavernHelperExtensionId?: () => string;
 }

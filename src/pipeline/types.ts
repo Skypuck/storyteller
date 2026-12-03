@@ -18,12 +18,37 @@ import {
 /** 清洗步骤类型：对应 owner 描述的清洗链路五段。 */
 export const CleansingStepTypeSchema = z.enum([
   'read_instructions', // 会话读取说明
-  'preprocess',        // 初步处理（难度提取）
+  'preprocess',        // 初步处理（独立会话清洗）
   'call_tool',         // 调用系统工具链（掷骰）
   'assemble',          // 组装结构化请求
-  'return',            // 返回清洗结果（注入片段）
+  'return',            // 返回清洗结果（写回主模型输入）
 ]);
 export type CleansingStepType = z.infer<typeof CleansingStepTypeSchema>;
+
+/**
+ * 清洗判定契约（owner 拍板 ②）：清洗会话输出必须能直接喂给 D20 掷骰器。
+ * 独立会话产出结构化判定字段 + 清洗后文本；解析失败则整体回退（放行原输入）。
+ */
+export const CleansedJudgmentSchema = z.object({
+  /** 目标难度 DC（1-20）。 */
+  targetDC: z.number().int().min(1).max(20),
+  /** 难度档位（由全局设置注入，会话不产出；供下游/UI 读取）。 */
+  difficulty: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  /** 优劣势状态。 */
+  advantageState: z.enum(['normal', 'advantage', 'disadvantage']),
+  /** 强制成败信号。 */
+  forcedOutcome: z.enum(['none', 'auto_success', 'auto_fail']),
+  /** 表述类型：确定性（视作大成功）vs 非确定性（走掷骰）。 */
+  expressionType: z.enum(['deterministic', 'uncertain']),
+  /** 行为描述（给主模型与面板看的一句话）。 */
+  actionDescription: z.string().min(1),
+  /** 清洗后的用户输入文本（交给主模型）。 */
+  cleansedText: z.string().min(1),
+});
+export type CleansedJudgment = z.infer<typeof CleansedJudgmentSchema>;
+
+/** 清洗会话 LLM 实际输出契约（不含 difficulty：该字段由全局设置注入）。 */
+export const CleansedJudgmentFromLlmSchema = CleansedJudgmentSchema.omit({ difficulty: true });
 
 /** 单步清洗记录：输入 + 输出都保留，供 UI 展示中间产物。 */
 export const CleansingStepSchema = z.object({
@@ -38,8 +63,11 @@ export type CleansingStep = z.infer<typeof CleansingStepSchema>;
 export const CleansingTraceSchema = z.object({
   rawInput: z.string(),
   steps: z.array(CleansingStepSchema),
+  /** 清洗会话产出的结构化判定（解析失败时为 null，表示放行原输入）。 */
+  judgment: CleansedJudgmentSchema.nullable(),
   finalRequest: DiceRequestSchema,
   diceResult: DiceResultSchema,
+  /** 写回主模型的最终文本（含清洗文本 + 判定结果）。 */
   promptFragment: z.string(),
 });
 export type CleansingTrace = z.infer<typeof CleansingTraceSchema>;

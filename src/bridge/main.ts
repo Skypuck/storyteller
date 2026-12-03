@@ -17,7 +17,6 @@ import { renderOverlay } from '../visuals/overlay';
 import { renderResultPanel } from '../visuals/result-panel';
 import {
   SETTINGS_WINDOW_CONTAINER_ID,
-  SettingsState,
   renderSettingsWindow,
   resolveSettingsState,
 } from '../visuals/settings-window';
@@ -30,47 +29,40 @@ import {
   VisualizationConfig,
 } from './types';
 import { TAVERN_EVENTS, TavernHelperLike, requireTavernHelper } from './tavern';
+import { runCleansingSession } from './cleanse-session';
+import { installGenerateInterceptor, InterceptOutcome } from './interceptor';
 
 /**
  * ============================================================================
  * 酒馆适配桥接层 — src/bridge/main.ts
  * ----------------------------------------------------------------------------
- * 本文件是「酒馆前端交互」的唯一收口（架构隔离红线 2）：
- *   - 这里可以出现 window / document / DOM / JS-Slash-Runner 全局 API；
- *   - src/kernel/ 与 src/plugins/ 下的代码绝不允许出现。
- * 方向（owner 纠正）：**主依赖 = 酒馆助手（TavernHelper）**，不做原生酒馆兼容，
- * 不设降级分支。前提：用户必须安装酒馆助手（JS-Slash-Runner）。
- * 职责：
- *   1. 挂载 D20 裁决插件到微内核；
- *   2. 清洗会话（可视化全程）+ 微内核 runTurn（快照→掷骰→注入片段）；
- *   3. 事件走 TavernHelper.eventOn（USER_MESSAGE_RENDERED，天然给楼层号）；
- *   4. 面板经 TavernHelper.retrieveDisplayedMessage 真内嵌楼层；
- *   5. 注入走 TavernHelper.injectPrompts 真递裁决给模型；
- *   6. 浮层状态点（绿=注入成功 / 红=未注入 / 灰=未清洗）+ 注入行。
+ * 主依赖 = 酒馆助手（TavernHelper）；不做原生兼容、不设降级分支。
+ * 核心链路（owner 架构要求）：
+ *   用户发送 → 【生成前拦截】**独立会话清洗**（generateRaw 静默）
+ *   → 结构化判定 Zod 校验 → **直接喂 D20 掷骰器** → 掷骰结果 + 清洗文本
+ *   **写回 options.user_input** → 主模型生成 → 楼层可视化面板。
+ * 失败（超时/非 JSON/Zod 不通过）一律放行原输入，绝不阻塞主模型。
  * ============================================================================
  */
 
 const DIFFICULTY_LABELS: Record<0 | 1 | 2, string> = { 0: '休闲', 1: '标准', 2: '铁人' };
 
-/** 引擎版本号（与 package.json / manifest.json 同步，见 DECISIONS.md）。 */
+/** 引擎版本号（与 package.json / manifest.json 同步）。 */
 export const STORYTELLER_VERSION = '0.1.0';
 
-/** 桥接启动去重标记（挂在 globalThis，防止扩展脚本被重复加载时启动两次）。 */
+/** 桥接启动去重标记。 */
 export const STORYTELLER_BRIDGE_STARTED_KEY = '__storyteller_bridge_started';
 
-/** 运行时句柄挂载点（供扩展设置面板等外部 UI 调用难度设置）。 */
+/** 运行时句柄挂载点。 */
 export const STORYTELLER_RUNTIME_KEY = '__storyteller_runtime';
 
-/** 注入片段在酒馆助手注入表中的唯一 id（同名覆盖，避免多轮堆积）。 */
-export const STORYTELLER_INJECT_ID = 'storyteller-d20-inject';
-
-/** 对外暴露的最小运行时句柄：查询/修改难度设置（下次清洗生效）。 */
+/** 对外暴露的最小运行时句柄。 */
 export interface StorytellerRuntime {
   readonly version: string;
   setDifficulty: (difficulty: 0 | 1 | 2, targetDC: number) => void;
   getDifficulty: () => { difficulty: 0 | 1 | 2; targetDC: number };
-  /** 最近一次清洗产出的注入片段。 */
-  getLastPromptFragment: () => string | null;
+  /** 最近一次清洗写回的文本（未清洗时为 null）。 */
+  getLastCleansedInput: () => string | null;
 }
 
 /** 读取运行时句柄（桥接未启动时返回 null）。 */
@@ -80,10 +72,7 @@ export function getStorytellerRuntime(): StorytellerRuntime | null {
   return runtime ?? null;
 }
 
-/**
- * 幂等启动：首次调用启动桥接并返回 true；重复调用直接返回 false。
- * 扩展通道（index.js 自启动）与 CDN 手动调用共用此入口，避免重复挂载。
- */
+/** 幂等启动（扩展自启动与 CDN 手动调用共用）。 */
 export function ensureBridgeStarted(
   config: BridgeConfig = DEFAULT_BRIDGE_CONFIG,
   vizConfig: VisualizationConfig = DEFAULT_VISUALIZATION_CONFIG,
@@ -95,10 +84,7 @@ export function ensureBridgeStarted(
   return true;
 }
 
-/**
- * MVP 固定难度提取器：无论用户输入什么，都返回 standard + DC=12。
- * 实现 DifficultyExtractor 标准契约，未来由轻量 LLM 清洗器插件替换（owner 指示 ①）。
- */
+/** 固定难度提取器（保留为兼容契约；实际清洗由独立会话完成）。 */
 export function createFixedDifficultyExtractor(config: BridgeConfig): DifficultyExtractor {
   return {
     id: 'fixed-difficulty-extractor',
@@ -114,16 +100,14 @@ export function createFixedDifficultyExtractor(config: BridgeConfig): Difficulty
   };
 }
 
-/** 组装微内核 + D20 插件的完整引擎。 */
+/** 组装微内核 + D20 插件。 */
 export function createEngine(config: BridgeConfig = DEFAULT_BRIDGE_CONFIG): EngineKernel {
   const kernel = new EngineKernel(defaultEngineContext(config.difficulty));
   kernel.registerPlugin(createD20AdjudicatorPlugin());
   return kernel;
 }
 
-/**
- * 校验 DiceRequest 合法性（内核 runTurn 会再次 Zod 校验，这里提前归一化）。
- */
+/** 归一化 DiceRequest（防越界）。 */
 function sanitizeDiceRequest(raw: Partial<DiceRequest>): DiceRequest {
   return {
     difficulty: raw.difficulty === 0 || raw.difficulty === 1 || raw.difficulty === 2 ? raw.difficulty : 1,
@@ -142,7 +126,7 @@ function sanitizeDiceRequest(raw: Partial<DiceRequest>): DiceRequest {
   };
 }
 
-/** 楼层 HTML 状态栏渲染（容器不存在则自动创建；保留兼容 MVP 简洁条）。 */
+/** 楼层状态栏渲染（容器不存在则自动创建）。 */
 export function renderStatusBar(state: StatusBarState): void {
   if (typeof document === 'undefined') return;
   const container = ensureContainer('storyteller-statusbar');
@@ -157,16 +141,16 @@ export function renderStatusBar(state: StatusBarState): void {
   container.innerHTML =
     `<div class="st-bar">Storyteller · ${state.difficultyLabel}档</div>` +
     resultLine +
-    (state.injected ? '<div class="st-inject">裁决已注入主会话提示词</div>' : '');
+    (state.injected ? '<div class="st-inject">裁决已随清洗结果交给主模型</div>' : '');
 }
 
-/** 面板锚点结果：楼层号或降级位置。 */
+/** 面板锚点结果。 */
 export interface PanelAnchor {
   kind: 'floor' | 'degraded';
   messageId: number | null;
 }
 
-/** 用助手接口把面板挂到楼层；拿不到则挂 body（仅此一级降级，UI 显示）。 */
+/** 用助手接口把面板挂到楼层；拿不到则挂 body（UI 显示降级）。 */
 export function anchorPanelToFloor(
   messageId: number,
   th: TavernHelperLike,
@@ -175,7 +159,6 @@ export function anchorPanelToFloor(
   if (typeof document === 'undefined') return { kind: 'degraded', messageId: null };
   const container = ensureContainer(panelContainerId);
   if (!container) return { kind: 'degraded', messageId: null };
-  // 楼层 DOM：retrieveDisplayedMessage 返回 jQuery；有则 append，无则 body。
   try {
     const floorEl = th.retrieveDisplayedMessage(messageId);
     if (floorEl && typeof floorEl.append === 'function') {
@@ -189,97 +172,47 @@ export function anchorPanelToFloor(
   return { kind: 'degraded', messageId: null };
 }
 
-/**
- * 清洗可视化装配：把清洗会话状态映射到浮层 + 楼层内嵌面板。
- * 注入状态通过回调上报（浮层状态点/注入行由 overlay 渲染）。
- */
-export function createVisualizationBinding(
-  session: ICleansingSession,
-  config: BridgeConfig,
-  vizConfig: VisualizationConfig,
-  onDifficultyChange: (difficulty: 0 | 1 | 2, targetDC: number) => void,
-  onOpenSettings?: () => void,
-  injectState?: { ok: boolean | null; chars: number; rollLabel: string },
-): () => void {
-  // 初始浮层（待机 + 难度设置条目）。
-  const initialOverlay: OverlayState = {
-    visible: true,
-    status: 'idle',
-    currentStepLabel: null,
-    entries: [
-      buildStatusEntry('待机，发送消息开始清洗'),
-      buildDifficultyEntry(config.difficulty, config.targetDC),
-    ],
-    difficulty: config.difficulty,
-    targetDC: config.targetDC,
-    inject: injectState ?? { ok: null, chars: 0, rollLabel: '' },
-  };
-  renderOverlay(
-    initialOverlay,
-    vizConfig.overlayContainerId,
-    onDifficultyChange,
-    onOpenSettings,
-    initialOverlay.inject,
-  );
-
-  const unsubscribe = session.subscribe((state) => {
-    const overlay: OverlayState = {
-      visible: true,
-      status: state.status,
-      currentStepLabel: state.currentStepLabel,
-      entries: [
-        ...(state.currentStepLabel
-          ? [buildStatusEntry(`清洗中… ${state.currentStepLabel}`)]
-          : state.status === 'done'
-            ? [buildStatusEntry('清洗完成')]
-            : state.status === 'error'
-              ? [buildStatusEntry(`出错：${state.error ?? ''}`)]
-              : [buildStatusEntry('待机')]),
-        buildDifficultyEntry(config.difficulty, config.targetDC),
-      ],
-      difficulty: config.difficulty,
-      targetDC: config.targetDC,
-      inject: injectState ?? { ok: null, chars: 0, rollLabel: '' },
-    };
-    renderOverlay(overlay, vizConfig.overlayContainerId, onDifficultyChange, onOpenSettings, overlay.inject);
-  });
-
-  return unsubscribe;
+/** 清洗状态（浮层状态点）。 */
+export interface CleanseStatus {
+  /** null=待清洗（灰）；true=已清洗并已交给主模型（绿）；false=清洗失败已直通（红）。 */
+  ok: boolean | null;
+  /** 写回文本长度。 */
+  chars: number;
+  /** 裁决摘要，如「掷 15/DC 12 · 成功」。 */
+  rollLabel: string;
 }
 
 /**
- * 酒馆适配入口：挂载引擎、装配清洗会话、挂助手事件、接注入。
- * 前提：酒馆助手必须已安装（requireTavernHelper 启动即拦）。
+ * 酒馆适配入口。
  */
 export function startStorytellerBridge(
   config: BridgeConfig = DEFAULT_BRIDGE_CONFIG,
   vizConfig: VisualizationConfig = DEFAULT_VISUALIZATION_CONFIG,
 ): void {
-  // 非浏览器（Node/测试）：只演示，不依赖助手。
+  // 非浏览器（Node/测试）：只暴露运行时句柄供测试。
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     console.debug('[Storyteller] 非浏览器环境，使用控制台演示模式。');
-    // 演示难度设置回路：暴露运行时句柄（供测试/调试调用），不挂事件。
     const live = { difficulty: config.difficulty, targetDC: config.targetDC };
-    const setD = (difficulty: 0 | 1 | 2, targetDC: number): void => {
-      live.difficulty = difficulty;
-      live.targetDC = Number.isFinite(targetDC) ? Math.min(20, Math.max(1, Math.round(targetDC))) : 12;
-    };
     (globalThis as Record<string, unknown>)[STORYTELLER_RUNTIME_KEY] = {
       version: STORYTELLER_VERSION,
-      setDifficulty: setD,
+      setDifficulty: (difficulty: 0 | 1 | 2, targetDC: number) => {
+        live.difficulty = difficulty;
+        live.targetDC = Number.isFinite(targetDC)
+          ? Math.min(20, Math.max(1, Math.round(targetDC)))
+          : 12;
+      },
       getDifficulty: () => ({ difficulty: live.difficulty, targetDC: live.targetDC }),
-      getLastPromptFragment: () => null,
+      getLastCleansedInput: () => null,
     } satisfies StorytellerRuntime;
     return;
   }
 
-  // 主依赖：酒馆助手。缺失直接拦（不静默，不做原生降级）。
+  // 主依赖：酒馆助手。缺失直接提示（不静默）。
   let th: TavernHelperLike;
   try {
     th = requireTavernHelper();
   } catch (err) {
     console.error('[Storyteller]', String(err));
-    // 浮层显示可读提示（即使没有助手，至少让用户看到原因）。
     renderOverlay(
       {
         visible: true,
@@ -296,32 +229,21 @@ export function startStorytellerBridge(
     return;
   }
 
-  const kernel = createEngine(config);
+  void createEngine(config); // 引擎保留（快照/插件体系），裁决直接走 rollD20
 
-  // 活配置对象：难度设置入口直接改这里，下次清洗生效。
   const liveConfig: BridgeConfig = {
     difficulty: config.difficulty,
     targetDC: config.targetDC,
   };
-  const extractor = createFixedDifficultyExtractor(liveConfig);
-  const sessionOptions: CleansingSessionOptions = {
-    difficulty: liveConfig.difficulty,
-    targetDC: liveConfig.targetDC,
-    difficultyLabel: DIFFICULTY_LABELS[liveConfig.difficulty],
-    extractor,
-  };
 
-  // 独立设置浮窗状态。
+  // 独立设置浮窗。
   let settingsVisible = false;
   let settingsStatus: string | null = null;
   const renderSettings = (): void => {
     renderSettingsWindow(
       {
         visible: settingsVisible,
-        settings: {
-          difficulty: liveConfig.difficulty,
-          targetDC: liveConfig.targetDC,
-        },
+        settings: { difficulty: liveConfig.difficulty, targetDC: liveConfig.targetDC },
         statusLine: settingsStatus,
       },
       handleDifficultyChange,
@@ -337,152 +259,196 @@ export function startStorytellerBridge(
     renderSettings();
   };
 
-  // 注入状态（浮层状态点：绿/红/灰）。
-  const injectState = { ok: null as boolean | null, chars: 0, rollLabel: '' };
+  // 清洗状态 + 最近一次写回文本。
+  let cleanseStatus: CleanseStatus = { ok: null, chars: 0, rollLabel: '' };
+  let lastCleansedInput: string | null = null;
+
+  // 浮层（标题栏 ⚙ + 清洗状态点 + 难度设置条目）。
+  const renderIdleOverlay = (): void => {
+    const overlay: OverlayState = {
+      visible: true,
+      status: cleanseStatus.ok === null ? 'idle' : cleanseStatus.ok ? 'done' : 'error',
+      currentStepLabel: null,
+      entries: [
+        buildStatusEntry(
+          cleanseStatus.ok === null
+            ? '待机，发送消息开始清洗'
+            : cleanseStatus.ok
+              ? '清洗完成，已交给主模型'
+              : '清洗失败，已放行原输入',
+        ),
+        buildDifficultyEntry(liveConfig.difficulty, liveConfig.targetDC),
+      ],
+      difficulty: liveConfig.difficulty,
+      targetDC: liveConfig.targetDC,
+      inject: cleanseStatus,
+    };
+    renderOverlay(overlay, vizConfig.overlayContainerId, handleDifficultyChange, openSettings, cleanseStatus);
+  };
+  renderIdleOverlay();
 
   function handleDifficultyChange(difficulty: 0 | 1 | 2, targetDC: number): void {
     const dc = Number.isFinite(targetDC) ? Math.min(20, Math.max(1, Math.round(targetDC))) : 12;
     liveConfig.difficulty = difficulty;
     liveConfig.targetDC = dc;
-    sessionOptions.difficulty = difficulty;
-    sessionOptions.targetDC = dc;
-    sessionOptions.difficultyLabel = DIFFICULTY_LABELS[difficulty];
     settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]} / DC ${dc}（下次清洗生效）`;
     if (settingsVisible) renderSettings();
+    renderIdleOverlay();
     console.debug('[Storyteller] 难度设置变更:', { difficulty, targetDC: dc });
   }
 
   (globalThis as Record<string, unknown>)[STORYTELLER_RUNTIME_KEY] = {
     version: STORYTELLER_VERSION,
     setDifficulty: handleDifficultyChange,
-    getDifficulty: () => ({
-      difficulty: liveConfig.difficulty,
-      targetDC: liveConfig.targetDC,
-    }),
-    getLastPromptFragment: () => injectState.ok ? '' : null,
+    getDifficulty: () => ({ difficulty: liveConfig.difficulty, targetDC: liveConfig.targetDC }),
+    getLastCleansedInput: () => lastCleansedInput,
   } satisfies StorytellerRuntime;
 
-  // 清洗会话 + 双面板绑定。
-  const session = new CleansingSession(sessionOptions);
-  createVisualizationBinding(session, liveConfig, vizConfig, handleDifficultyChange, openSettings, injectState);
-  const injectFragment = (fragment: string, diceRequest: DiceRequest, diceResult: { finalRoll: number; success: boolean; delta: number; critType: string }): void => {
+  // 可观察清洗会话（驱动浮层步骤展示；与下面的真实会话并行，仅用于可视化）。
+  const vizSessionOptions: CleansingSessionOptions = {
+    difficulty: liveConfig.difficulty,
+    targetDC: liveConfig.targetDC,
+    difficultyLabel: DIFFICULTY_LABELS[liveConfig.difficulty],
+    extractor: createFixedDifficultyExtractor(liveConfig),
+  };
+  const vizSession: ICleansingSession = new CleansingSession(vizSessionOptions);
+
+  /** 清洗处理器：独立会话 → Zod → 掷骰 → 写回文本。失败放行原输入。 */
+  const cleanseHandler = async (rawInput: string): Promise<InterceptOutcome> => {
+    // 浮层进入「清洗中」。
+    cleanseStatus = { ok: null, chars: 0, rollLabel: '' };
+    const cleansingOverlay: OverlayState = {
+      visible: true,
+      status: 'cleansing',
+      currentStepLabel: '独立会话清洗中…',
+      entries: [
+        buildStatusEntry('独立会话清洗中…'),
+        buildDifficultyEntry(liveConfig.difficulty, liveConfig.targetDC),
+      ],
+      difficulty: liveConfig.difficulty,
+      targetDC: liveConfig.targetDC,
+      inject: cleanseStatus,
+    };
+    renderOverlay(cleansingOverlay, vizConfig.overlayContainerId, handleDifficultyChange, openSettings, cleanseStatus);
+    vizSession.start(rawInput);
+
     try {
-      th.injectPrompts(
-        [
-          {
-            id: STORYTELLER_INJECT_ID,
-            position: 'in_chat',
-            depth: 0,
-            role: 'system',
-            content: fragment,
-            should_scan: false,
-          },
-        ],
-        { once: false },
+      const outcome = await runCleansingSession(
+        th,
+        rawInput,
+        { difficulty: liveConfig.difficulty, targetDC: liveConfig.targetDC },
       );
-      injectState.ok = true;
-      injectState.chars = fragment.length;
-      injectState.rollLabel = `掷 ${diceResult.finalRoll}/DC ${diceRequest.targetDC} · ${diceResult.success ? '成功' : '失败'}`;
-      console.debug('[Storyteller] 已注入主会话:', injectState.rollLabel, `(${injectState.chars} 字)`);
+
+      lastCleansedInput = outcome.writeBackText;
+      cleanseStatus = {
+        ok: true,
+        chars: outcome.writeBackText.length,
+        rollLabel: `掷 ${outcome.diceResult.finalRoll}/DC ${outcome.request.targetDC} · ${outcome.diceResult.success ? '成功' : '失败'}`,
+      };
+      console.debug(
+        '[Storyteller] 清洗完成 → 已写回主模型输入:',
+        cleanseStatus.rollLabel,
+        `(${cleanseStatus.chars} 字)`,
+        outcome.judgment.actionDescription,
+      );
+
+      // 面板：等主模型回合开始后按楼层渲染（此处先暂存，渲染在下一次楼层事件）。
+      renderCleansePanel(null, rawInput, outcome);
+      renderIdleOverlay();
+
+      return {
+        cleansed: true,
+        rawInput,
+        finalInput: outcome.writeBackText,
+      };
     } catch (err) {
-      injectState.ok = false;
-      injectState.rollLabel = `掷 ${diceResult.finalRoll}/DC ${diceRequest.targetDC}`;
-      console.error('[Storyteller] 注入失败:', String(err));
+      // 失败即放行原输入（绝不阻塞主模型）。
+      cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };
+      console.warn('[Storyteller] 清洗失败，放行原输入:', String(err));
+      renderIdleOverlay();
+      return { cleansed: false, rawInput, finalInput: rawInput, error: String(err) };
     }
   };
 
-  // 用户消息渲染完成 → 清洗 + 裁决 + 注入 + 面板挂楼层。
-  const hookUserMessage = (messageId: unknown): void => {
-    const id = typeof messageId === 'number' ? messageId : null;
-    // 拿该楼层用户文本（助手 getChatMessages(-1) 回退：事件不保证给文本）。
-    let rawInput = '';
-    try {
-      const last = th.getChatMessages(-1);
-      if (Array.isArray(last) && last.length > 0) rawInput = last[last.length - 1].message ?? '';
-    } catch {
-      rawInput = '';
-    }
-    if (!rawInput && id !== null) {
-      // 保底：不阻塞清洗（空输入也能走链路）。
-      rawInput = '(未读到文本)';
-    }
+  /** 渲染清洗面板（messageId=null 时挂 body，待楼层事件再重挂）。 */
+  function renderCleansePanel(
+    messageId: number | null,
+    rawInput: string,
+    outcome: Awaited<ReturnType<typeof runCleansingSession>>,
+  ): void {
+    const anchor = messageId !== null
+      ? anchorPanelToFloor(messageId, th, vizConfig.panelContainerId)
+      : { kind: 'degraded' as const, messageId: null };
+    const targetId = anchor.kind === 'floor' && messageId !== null
+      ? `${vizConfig.panelContainerId}--${messageId}`
+      : vizConfig.panelContainerId;
 
-    try {
-      session.start(rawInput);
-    } catch (err) {
-      console.error('[Storyteller] 清洗启动异常:', err);
-    }
-    try {
-      const diceRequest = sanitizeDiceRequest({
-        ...extractor.extract(rawInput),
-        difficulty: liveConfig.difficulty,
-      });
-      void kernel
-        .runTurn({ rawInput, diceRequest })
-        .then((result) => {
-          const diceResult = result.diceResult ?? {
-            finalRoll: 1,
-            success: false,
-            delta: 0,
-            critType: 'none' as const,
-          };
-          console.debug('[Storyteller] D20 检定:', diceResult);
-          injectFragment(result.promptFragment, diceRequest, diceResult);
-          renderStatusBar({
-            difficultyLabel: DIFFICULTY_LABELS[liveConfig.difficulty],
-            targetDC: liveConfig.targetDC,
-            finalRoll: diceResult.finalRoll,
-            success: diceResult.success,
-            delta: diceResult.delta,
-            critType: diceResult.critType,
-            injected: true,
-          });
-          // 面板：清洗完成时经助手挂到该楼层。
-          if (id !== null) {
-            const anchor = anchorPanelToFloor(id, th, vizConfig.panelContainerId);
-            const trace = result
-              ? { rawInput, steps: [], finalRequest: diceRequest, diceResult, promptFragment: result.promptFragment }
-              : { rawInput, steps: [], finalRequest: diceRequest, diceResult, promptFragment: '' };
-            const panel: PanelState = {
-              entries: [
-                buildRawInputEntry(rawInput),
-                buildCleansedInputEntry(trace),
-                buildDiceResultEntry(trace),
-                buildInjectedPromptEntry(trace),
-              ],
-            };
-            const targetId = anchor.kind === 'floor' ? `${vizConfig.panelContainerId}--${id}` : vizConfig.panelContainerId;
-            renderResultPanel(targetId, panel);
-            // 顶部标「已挂楼层 #n / 降级 body」。
-            const banner = ensureContainer(targetId);
-            if (banner) {
-              const mark = document.createElement('div');
-              mark.style.cssText = 'font-size:11px;color:#8a93a8;padding:2px 8px;';
-              mark.textContent = anchor.kind === 'floor' ? `已挂楼层 #${id}` : '面板位置：降级 body';
-              banner.prepend(mark);
-            }
-          }
-        })
-        .catch((err) => {
-          console.error('[Storyteller] 内核执行异常:', err);
-        });
-    } catch (err) {
-      console.error('[Storyteller] 裁决链路异常:', err);
-    }
-  };
+    const dockedTrace = {
+      rawInput,
+      steps: [],
+      judgment: outcome.judgment,
+      finalRequest: outcome.request,
+      diceResult: outcome.diceResult,
+      promptFragment: outcome.writeBackText,
+    };
+    const panel: PanelState = {
+      entries: [
+        buildRawInputEntry(rawInput),
+        buildCleansedInputEntry(dockedTrace),
+        buildDiceResultEntry(dockedTrace),
+        buildInjectedPromptEntry(dockedTrace),
+      ],
+    };
+    renderResultPanel(targetId, panel);
 
-  // 挂助手事件：USER_MESSAGE_RENDERED（楼层渲染完成后触发，天然给楼层号）。
-  try {
-    th.eventOn(TAVERN_EVENTS.USER_MESSAGE_RENDERED, (messageId) => hookUserMessage(messageId));
-    console.debug(`[Storyteller] 已挂事件 ${TAVERN_EVENTS.USER_MESSAGE_RENDERED}`);
-  } catch (err) {
-    console.error('[Storyteller] 事件挂载失败:', String(err));
-    // 备选事件（仍走助手）：MESSAGE_SENT。
-    try {
-      th.eventOn(TAVERN_EVENTS.MESSAGE_SENT, (messageId) => hookUserMessage(messageId));
-      console.debug(`[Storyteller] 已挂事件 ${TAVERN_EVENTS.MESSAGE_SENT}`);
-    } catch (err2) {
-      console.error('[Storyteller] 两个助手事件都挂不上，清洗不会自动触发:', String(err2));
+    const banner = ensureContainer(targetId);
+    if (banner) {
+      const mark = document.createElement('div');
+      mark.style.cssText = 'font-size:11px;color:#8a93a8;padding:2px 8px;';
+      mark.textContent = anchor.kind === 'floor' && messageId !== null
+        ? `已挂楼层 #${messageId}`
+        : '面板位置：等待楼层/降级 body';
+      banner.prepend(mark);
     }
   }
+
+  // 安装生成前拦截器（核心：先清洗再交给主模型）。
+  const uninstall = installGenerateInterceptor(th, cleanseHandler);
+  console.debug('[Storyteller] 生成前拦截已安装；发送消息将先经独立会话清洗。');
+
+  // 楼层事件：主模型回合结束后把最近一次清洗结果挂到该楼层（可视化）。
+  try {
+    th.eventOn(TAVERN_EVENTS.USER_MESSAGE_RENDERED, (messageId) => {
+      const id = typeof messageId === 'number' ? messageId : null;
+      if (id === null || lastCleansedInput === null) return;
+      try {
+        const anchor = anchorPanelToFloor(id, th, vizConfig.panelContainerId);
+        const targetId = anchor.kind === 'floor' ? `${vizConfig.panelContainerId}--${id}` : vizConfig.panelContainerId;
+        const banner = ensureContainer(targetId);
+        if (banner) {
+          const mark = document.createElement('div');
+          mark.style.cssText = 'font-size:11px;color:#8a93a8;padding:2px 8px;';
+          mark.textContent = anchor.kind === 'floor' ? `已挂楼层 #${id}` : '面板位置：降级 body';
+          banner.prepend(mark);
+        }
+        renderStatusBar({
+          difficultyLabel: DIFFICULTY_LABELS[liveConfig.difficulty],
+          targetDC: liveConfig.targetDC,
+          finalRoll: null,
+          success: null,
+          delta: null,
+          critType: 'none',
+          injected: cleanseStatus.ok === true,
+        });
+      } catch (err) {
+        console.debug('[Storyteller] 楼层面板挂载失败:', String(err));
+      }
+    });
+    console.debug(`[Storyteller] 已挂楼层事件 ${TAVERN_EVENTS.USER_MESSAGE_RENDERED}`);
+  } catch (err) {
+    console.warn('[Storyteller] 楼层事件挂载失败（面板可能不显示）:', String(err));
+  }
+
+  // 卸载钩子（页面卸载时恢复原 generateRaw）。
+  window.addEventListener('pagehide', () => uninstall(), { once: true });
 }

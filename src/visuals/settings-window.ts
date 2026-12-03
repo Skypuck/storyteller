@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ensureContainer } from './containers';
+import { enableDrag } from './drag';
 import { DifficultyChangeHandler } from './types';
 
 /**
@@ -94,7 +95,7 @@ export function renderSettingsWindow(
 
   container.innerHTML = `
     <div style="${WINDOW_STYLE}">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #2c3242">
+      <div data-st-drag-handle style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #2c3242">
         <span style="font-weight:700">Storyteller 设置</span>
         <button data-st-settings-close title="关闭" style="background:none;border:none;cursor:pointer;color:#8a93a8;font-size:14px">✕</button>
       </div>
@@ -127,4 +128,8 @@ export function renderSettingsWindow(
   if (select) select.addEventListener('change', apply);
   if (dcInput) dcInput.addEventListener('change', apply);
   if (closeBtn) closeBtn.addEventListener('click', onClose);
+
+  // 可拖动（owner UI 要求）：拖艩标题栏移动浮窗。
+  const win = container.firstElementChild as HTMLElement | null;
+  if (win) enableDrag(win);
 }

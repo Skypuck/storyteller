@@ -101,3 +101,18 @@
   - **事件**：`th.eventOn(TAVERN_EVENTS.USER_MESSAGE_RENDERED, message_id => …)` 主路径（楼层渲染完成天然给楼层号），备选 `MESSAGE_SENT`（仍走助手）。
   - **肉眼信号**：浮层状态点（绿=注入成功 / 红=未注入 / 灰=未清洗）+ 注入行 `注入: 已注入 N 字 · 掷 X/DC Y · 成功/失败`，注入失败显示「未生效」，不依赖控制台。
 - **原因**：遵守 owner 方向，简化架构、去掉为兼容付出的复杂度；助手是既定中间层，所有交互直接走其 API，调试事实直接可见。
+
+---
+
+## ADR-013：清洗改为「生成前拦截 + 独立会话」，输出结构化判定直接进掷骰器
+
+- **背景**：owner 实测「点发送直接进入模型回合，没有任何清洗发生」，浮层圆点恒灰。调查（`docs/07-INVESTIGATION-INDEPENDENT-SESSION.md`）确认三个根因：① 事件挂在 `USER_MESSAGE_RENDERED`（渲染后才触发，主模型已带原输入跑）；② `CleansingSession` 是本地模拟，零 LLM；③ `injectPrompts` 从不改写用户输入。owner 架构要求：清洗必须由「一个独立会话」在发送后、主模型生成前完成，速度优先；且（拍板 ②）清洗输出必须能**直接喂 D20 掷骰器**。
+- **决定**：
+  - **拦截点**：`installGenerateInterceptor` 包装 `TavernHelper.generateRaw`（对标龙血玄黄 plot-orchestrator），从 `options.user_input`/`prompt` 取原输入，处理完**写回**再调原函数；无 `user_input`（内部静默生成）直接透传（防递归）；可卸载（pagehide 时恢复）。
+  - **独立清洗会话**：`runCleansingSession` 调 `TavernHelper.generateRaw({ should_silence: true, max_chat_history: 0, ordered_prompts: [清洗系统说明, 原始输入] })`——静默、无历史、输出短 JSON，速度优先；默认用当前主连接，可传 `custom_api` 轻量模型。
+  - **输出契约（owner 拍板 ②）**：`CleansedJudgment` = `{ targetDC, difficulty, advantageState, forcedOutcome, expressionType, actionDescription, cleansedText }`，Zod 严格校验；LLM 只产出不含 `difficulty` 的部分（`CleansedJudgmentFromLlmSchema`），`difficulty` 由全局设置注入，保证 UI 难度设置生效。
+  - **直接掷骰**：清洗完立即 `rollD20`，把 `DiceResult` 与清洗文本一并由 `composeCleansedUserInput` 组装成写回文本（含「已完成的裁定（必须遵守）」）。
+  - **失败即放行**：非 JSON / Zod 不通过 / 8s 超时 / 无 `generateRaw` → 抛错，拦截器放行**原输入**，绝不阻塞主模型（浮层圆点变红提示「已直通原输入」）。
+  - **所有消息都拦**（owner 拍板 ③），只拦非确定性的优化留后续。
+  - **UI**：浮层状态点语义改为清洗状态（绿=已清洗并交给主模型 / 红=失败已直通 / 灰=待清洗）；浮层与设置窗均可拖动（标题栏）+ 关闭（✕）。
+- **原因**：不拦截就没有清洗；不改写 `user_input` 主模型就用不到清洗结果；不做结构化判定就无法「清洗结果直接进掷骰器」。三件事必须同时成立。

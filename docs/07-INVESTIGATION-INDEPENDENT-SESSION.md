@@ -1,7 +1,7 @@
 # 技术调查：为什么清洗完全没跑 + 独立会话清洗方案
 
 > 日期：2026-12-04 ｜ 优先级最高（owner 架构要求）
-> 状态：调查完成，方案待 owner 确认后编码。
+> 状态：调查完成 → owner 已拍板三项取舍 → **已编码并 push**（见 §七/§八）。
 
 ## 一、最新实测确认的问题
 - 浮层圆点**灰**（未清洗/未注入）、楼层下面无面板、**发送后直接进入模型回合、没有任何清洗发生**。
@@ -70,10 +70,23 @@
 - `docs/07-INVESTIGATION-INDEPENDENT-SESSION.md`（本调查）+ STATUS + DECISIONS ADR-013（独立会话清洗，拦截点=generateRaw 钩子，改写 user_input）。
 - check 全绿 + build + push 由我执行；给 owner 傻瓜版验证指引。
 
-## 六、关键取舍（确认项）
-1. **清洗子会话用当前主连接还是 custom_api 轻量模型**？建议：默认**当前连接**（无需额外配置、零门槛），设置浮窗里留「清洗模型」可选 custom_api 轻量模型（速度优先）。→ 需要 owner 拍板默认。
-2. **清洗结果是否要求结构化 JSON**（便于提取难度/行为/变量）还是**自然语言改写**（更自由）？建议：先自然语言改写（快、稳、不易解析失败），结构化提取留给后续里程碑。→ 需确认。
-3. **拦截范围**：是否只拦「非确定性表述」？（确定性表述直通，省一次会话耗时）建议 MVP 全拦（简单可验证），优化留给后续。→ 需确认。
+## 六、关键取舍（owner 已拍板，2026-12-04）
+1. ✅ 清洗子会话默认用**当前主模型**；设置浮窗可换轻量模型（custom_api）。
+2. ✅ **修改**：清洗输出必须能**直接喂给 D20 掷骰器**（不仅仅是改写文本）。→ 已定契约 `CleansedJudgment`（targetDC / difficulty / advantageState / forcedOutcome / expressionType / actionDescription / cleansedText），Zod 校验，失败放行原输入；清洗完**直接 rollD20**，掷骰结果连同清洗文本一起写回主模型。
+3. ✅ MVP **所有消息都拦**（简单好验证），以后再做只拦有难度的。
+
+## 七、实施记录（2026-12-04）
+- `src/pipeline/types.ts`：新增 `CleansedJudgmentSchema`（含 difficulty）+ `CleansedJudgmentFromLlmSchema`（LLM 只产出不含 difficulty 的部分，difficulty 由全局设置注入）；`CleansingTrace` 增加 `judgment` 字段。
+- `src/prompts/cleanse.ts`（新）：清洗系统提示词（短、严格单 JSON）+ 写回文本组装 `composeCleansedUserInput`。
+- `src/bridge/cleanse-session.ts`（新）：`runCleansingSession` —— `TavernHelper.generateRaw`（should_silence、max_chat_history:0、ordered_prompts）→ JSON 容错提取 → Zod → **rollD20** → 写回文本；超时（8s）/失败一律抛错。
+- `src/bridge/interceptor.ts`（新）：`installGenerateInterceptor` —— 包装 `TavernHelper.generateRaw`，从 `options.user_input`/`prompt` 取原始输入，清洗后**写回**；无 user_input（内部静默生成）透传；失败放行原输入；可卸载。
+- `src/bridge/main.ts`：主链路改为拦截驱动（不再依赖渲染后事件沾边）；浮层状态点改为「清洗状态」（绿=已清洗并交给主模型 / 红=失败已直通 / 灰=待清洗）；面板数据接新 `judgment`。
+- `src/visuals/drag.ts`（新）+ `overlay.ts` / `settings-window.ts`：浮窗与浮层可拖动（标题栏）可关闭（✕）。
+- 单测 45 → 63（新增 cleanse-session 12 + interceptor 6）；check 全绿，build 双产物正常。
+
+## 八、仍待酒馆实测确认
+- 包装 `TavernHelper.generateRaw` 后，酒馆原生发送是否确实经过它（若不经过，需改包 `GENERATION_AFTER_COMMANDS` + eventSource.emit 中止重生成，已在调查中留方案）。
+- `generateRaw` 的 `ordered_prompts` 在用户的酒馆/助手版本上是否被接受。
 
 ---
 请回复「确认」或对上述 3 项取舍表态；确认后我开始编码。

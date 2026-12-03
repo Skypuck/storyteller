@@ -1,13 +1,13 @@
 # Storyteller 里程碑 1（MVP）— 进度看板
 
-> 更新：2026-12-02（里程碑 1 编码完成）→ 2026-12-02 晚（清洗可视化 UI 交付，里程碑 1.5）→ 2026-12-03（扩展安装通道已 push）→ 2026-12-03 晚（UI 挂载修复已 push，待酒馆实测）→ 2026-12-04（TavernHelper 主路径重构已 push，待酒馆实测）
+> 更新：2026-12-02（里程碑 1 编码完成）→ 2026-12-02 晚（清洗可视化 UI 交付，里程碑 1.5）→ 2026-12-03（扩展安装通道已 push）→ 2026-12-03 晚（UI 挂载修复已 push）→ 2026-12-04（TavernHelper 主路径重构）→ 2026-12-04 晚（独立会话清洗 + 生成前拦截 + 可拖动浮窗）
 
 ## 当前状态
 - 里程碑 1（MVP）编码已交付：工程脚手架、微内核底座、D20 裁决插件、提示词模板、酒馆适配层全部落地。
 - **里程碑 1.5（清洗可视化 UI）已交付**：清洗会话 + 可插拔条目结构 + 独立浮层 + 楼层内嵌面板 + 难度设置入口。
 - **前提（owner 方向纠正）**：Storyteller 主依赖**酒馆助手（JS-Slash-Runner / TavernHelper）**，用户必须安装酒馆助手；不做原生酒馆兼容、不设降级分支（见 `docs/06-DIRECTION-TAVERN-HELPER-FIRST.md`）。
-- `npm run check`（tsc --noEmit + vitest run）全绿：**45 个单元测试通过**（新增 tavern 薄层 3 例；移除原生 host 探测）。
-- `npm run build` 成功：双 bundle —— `dist/narrative-engine.js`（CDN/助手脚本路）与根 `index.js`（扩展通道，约 83.5 KB）。
+- `npm run check`（tsc --noEmit + vitest run）全绿：**63 个单元测试通过**（新增 cleanse-session 12 + interceptor 6）。
+- `npm run build` 成功：双 bundle（根 `index.js` 约 88 KB）。
 
 ## 已完成模块
 | 模块 | 位置 | 说明 |
@@ -27,6 +27,10 @@
 | **酒馆助手薄层（主依赖）** | `src/bridge/tavern.ts` + `tavern.spec.ts`（3 例） | `getTavernHelper` / `requireTavernHelper`（缺失即拦）/ `TAVERN_EVENTS`；删除了原生 host.ts 探测与降级 |
 | **楼层内嵌面板（真内嵌）** | `src/bridge/main.ts`（anchorPanelToFloor） | `retrieveDisplayedMessage(message_id)` 挂真实楼层，顶部标「已挂楼层 #n」；拿不到降级 body（UI 显示） |
 | **真注入** | `src/bridge/main.ts`（injectFragment） | `TavernHelper.injectPrompts([{id, position:'in_chat', role:'system', content}])` 真递裁决给模型；浮层状态点（绿=注入成功/红=未注入/灰=未清洗）+ 注入行 |
+| **生成前拦截（核心）** | `src/bridge/interceptor.ts` + `interceptor.spec.ts`（6 例） | 包装 `TavernHelper.generateRaw`，从 `options.user_input` 取原输入，清洗后写回；无输入透传；失败放行；可卸载 |
+| **独立清洗会话** | `src/bridge/cleanse-session.ts` + spec（12 例）、`src/prompts/cleanse.ts` | `generateRaw`（静默、无历史、短 JSON）→ 容错提取 → Zod → **rollD20** → 写回文本；8s 超时；失败抛错由调用方放行 |
+| **清洗判定契约** | `src/pipeline/types.ts` | `CleansedJudgment`（targetDC/difficulty/advantageState/forcedOutcome/expressionType/actionDescription/cleansedText）+ `CleansedJudgmentFromLlmSchema`；Trace 增 `judgment` |
+| **浮窗可拖可关** | `src/visuals/drag.ts`、`overlay.ts`、`settings-window.ts` | 标题栏拖拽移动 + ✕ 关闭（悬浮窗与设置窗均支持） |
 
 ## 里程碑 1 交付内容（与任务书 03 对应）
 - [x] 工程脚手架与 `npm run build` / `npm run check` 脚本
@@ -43,8 +47,10 @@
 - **on_user_input / on_state_validate 钩子**：契约与校验 Schema 已定义，但 MVP 管线尚未接入（下一步里程碑接轻量 LLM 提取）。
 - **节奏控制器 / 叙事者 / 记忆 Wiki**：契约已预留（`PacingCheckInput` 等），MVP 未实现，属后续里程碑。
 - **git 提交（长期规则：该项目所有 push 由 Storyteller Dev 执行）**：0a9dd84（扩展安装通道，含此前未推的 56d2a06）已 push 到 origin/main，本地与远端同步；`reference/` 预设默认不纳入提交。
-- **TavernHelper 主路径重构（已 push，待酒馆实测）**：owner 方向纠正后，删除原生 host.ts 探测/降级；面板经 `retrieveDisplayedMessage` 真挂楼层；注入经 `injectPrompts` 真递裁决；浮层状态点 + 注入行肉眼可见。待实测确认项：楼层节点选择器实际表现（拿不到则落 body 并显示降级）、injectPrompts 注入是否被主会话采用（看 AI 回复是否贴合裁决）。
+- **TavernHelper 主路径重构（已 push，待酒馆实测）**：owner 方向纠正后，删除原生 host.ts 探测/降级；面板经 `retrieveDisplayedMessage` 真挂楼层；注入经 `injectPrompts` 真递裁决；浮层状态点 + 注入行肉眼可见。
+- **独立会话清洗（本次核心，已 push，待酒馆实测）**：详见 `docs/07-INVESTIGATION-INDEPENDENT-SESSION.md`。之前清洗不跑的真因是「事后旁观」而非「生成前拦截」；现改为包装 `TavernHelper.generateRaw`：发送 → 独立会话（generateRaw 静默）清洗 → 结构化判定 Zod → **直接 rollD20** → 掷骰结果+清洗文本**写回 user_input** → 主模型生成。失败/超时（8s）一律放行原输入。
+  - **待实测确认**：① 酒馆原生发送是否确实经过 `TavernHelper.generateRaw`（若不经过，需改包 `GENERATION_AFTER_COMMANDS` + eventSource.emit 中止重生成）；② `ordered_prompts` 在当前助手版本是否被接受。
 
 ## 下一步计划
-1. 待 owner 酒馆实测（TavernHelper 主路径）：发送消息 → 浮层状态点变绿 + 注入行显示「已注入 N 字 · 掷 X/DC Y · 成功/失败」；楼层下方出现面板标「已挂楼层 #n」；AI 回复贴合裁决。若状态点红/灰或面板未出现，回传看到的信号。
-2. 里程碑 2：接入轻量 LLM 难度提取（替换固定提取器）、实现 `on_user_input` / `on_state_validate` 钩子。
+1. 待 owner 酒馆实测（独立会话清洗）：发送消息 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 主模型回复体现裁决；若变红则说明已直通原输入（未阻塞）。面板应挂该楼层并标「已挂楼层 #n」，浮层/设置窗可拖动可关闭。
+2. 里程碑 2：节奏控制器/叙事者、结构化状态改写（on_user_input / on_state_validate 钩子）、记忆 Wiki。

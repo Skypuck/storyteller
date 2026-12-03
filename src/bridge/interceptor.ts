@@ -6,11 +6,14 @@
  *   - 安装：ST 扩展通道（manifest.json + 根 index.js）。
  *   - 事件：`SillyTavern.getContext().eventSource.on(...)`（唯一需原生 eventSource 的部分，
  *     ADR-020 明示豁免限「收发送事件」；事件名可用 TavernHelper.tavern_events / eventTypes）。
- *   - 挂载点（Linger/Reviewer 口径）：
- *     · MESSAGE_SENT：**只记录发送意图**（提示词未组装、时序不可靠），不是改写点。
- *     · CHAT_COMPLETION_PROMPT_READY：**首选改写点**（宿主 emit 后直接采用 eventData.chat）。
- *     · GENERATE_AFTER_DATA：备选改写点（generate_data.prompt 数组）。
+ *   - 挂载点（Linger/Reviewer 口径，docs/08 最终版）：
+ *     · MESSAGE_SENT：**只记录发送意图 + 锚点 chat_id**（不是改写点）。
+ *     · CHAT_COMPLETION_PROMPT_READY：**唯一写回点**（宿主 emit 后直接采用 eventData.chat）。
+ *     · GENERATE_AFTER_DATA：**仅观测**（晚于 PROMPT_READY、改同批数据副本，写回会双重改写）。
  *     · GENERATION_AFTER_COMMANDS：仅观测。
+ *   - **玩家原话取法（docs/08 铁律）**：`generate_data.prompt` **禁止**用来取玩家输入（只有
+ *     `{role, content}`，玩家本句与注入模板结构同构、无字段可区分）；必须走 chat 数组
+ *     `getChatMessages` + MESSAGE_SENT 的 chat_id 锚点（三级取法，见 fetchUserInput）。
  *   - 时序（Investigator 实证 ST 1.19.1）：eventSource.emit 是 async、逐条 await 监听器
  *     → **监听器必须 return promise**（不能 void），宿主才会等到改写完成。
  *   - **硬约束：监听器/cleanseMessageArray 必须始终 resolve**（绝不 reject 撒手），
@@ -92,16 +95,6 @@ export interface PromptInterceptHandle {
 
 /** 我们写回的文本里带的标记，避免二次清洗（幂等）。 */
 export const CLEANSED_MARKER = '【已完成的裁定（必须遵守，不得改写结局）】';
-
-/** 从消息数组里找最后一条用户消息的下标。 */
-export function findLastUserIndex(chat: readonly SendingMessageLike[]): number {
-  for (let i = chat.length - 1; i >= 0; i--) {
-    const m = chat[i];
-    if (!m) continue;
-    if (m.role === 'user' || m.is_user === true) return i;
-  }
-  return -1;
-}
 
 /** 是否需要跳过（空内容 / 内部生成 / 已清洗过）。 */
 export function shouldSkipCleanse(text: string): boolean {

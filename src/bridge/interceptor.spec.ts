@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLEANSED_MARKER,
-  findLastUserIndex,
   findWriteBackIndex,
   installPromptInterceptors,
   messageText,
@@ -71,19 +70,7 @@ function okHandler(finalInput: string) {
   );
 }
 
-describe('findLastUserIndex / shouldSkipCleanse / messageText / setMessageText', () => {
-  it('找到最后一条用户消息', () => {
-    expect(findLastUserIndex([{ role: 'system' }, { role: 'user', content: 'a' }, { role: 'assistant' }, { role: 'user', content: 'b' }])).toBe(3);
-  });
-
-  it('支持 is_user 标记', () => {
-    expect(findLastUserIndex([{ role: 'system' }, { is_user: true, content: 'x' }])).toBe(1);
-  });
-
-  it('无用户消息返回 -1', () => {
-    expect(findLastUserIndex([{ role: 'system' }, { role: 'assistant' }])).toBe(-1);
-  });
-
+describe('shouldSkipCleanse / messageText / setMessageText', () => {
   it('空内容或已清洗过的跳过', () => {
     expect(shouldSkipCleanse('   ')).toBe(true);
     expect(shouldSkipCleanse(`x${CLEANSED_MARKER}y`)).toBe(true);

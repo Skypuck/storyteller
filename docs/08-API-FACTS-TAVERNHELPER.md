@@ -352,3 +352,97 @@ chat 数组取到的原话 `mes` **不一定等于** `generate_data.prompt` 里�
 2. **ST 具体版本对 `GENERATE_AFTER_DATA` 的 dry_run 支持**（助手类型注释：dry_run 只在 ST 1.13.15+）——若用户 ST 低于 1.13.15，dry_run 参数可能缺失，回调仍可用但判定要容错。
 3. **改 `prompt[i].content` 后宿主是否原样采用**：ST 在 `GENERATE_AFTER_DATA` 之后是否还会对 prompt 数组做深拷贝/序列化（若拷贝则原地改写无效，需改其内部引用或改用 CHAT_COMPLETION_PROMPT_READY 的 chat）。需要实测。
 4. **用户是否还有「方式 B：助手全局脚本」安装的实例**：若用户其实是用 CDN 全局脚本方式装的（README 方式 B），那它**就是助手脚本、在 iframe 里**，全局 eventOn 应该存在——此时现象不符，需确认安装方式。
+
+---
+
+# 终章：本轮定案与勘误（2026-12-05，owner 实测通过后定稿）
+
+> 本节是 docs/08 的最终结论层，**优先于上文任何早期推断**。上文中与本节冲突的表述以本节为准。
+
+## 一、owner 实测数据（本实现的最终证据）
+
+```
+本次读到的输入：『我想撬开这扇上锁的木门』   MESSAGE_SENT 锚点 #0
+写回：命中 #4（已改写 80 字）
+返回给 AI 的信息：
+  【已完成的裁定（必须遵守，不得改写结局）】
+  行动：撬开上锁的木门
+  裁决：标准档 · 掷 7 vs DC 14 → 失败 · 程度 7
+  会话返回内容：大概是我失败且被发现了
+```
+
+这条数据同时证明了三件事：
+1. **读取正确**：取到的是玩家原话「我想撬开这扇上锁的木门」（不是预设模板），来源标注 `MESSAGE_SENT 锚点 #0` —— 证明「chat 数组 + MESSAGE_SENT 锚点」取法成立；
+2. **写回正确**：在提示词数组里命中 `#4` 并改写 80 字 —— 证明「PROMPT_READY 的 eventData.chat 位置定位 + 前缀匹配」写回方案成立（不是从 prompt 数组猜玩家输入，而是拿已知原话去定位写回目标）；
+3. **闭环成立**：清洗 → 掷骰（7 vs DC14 失败·程度7）→ 改写文本进入主模型提示词 → AI 回应体现裁决。
+
+## 二、本轮根因（写给后续 Agent，避免重犯）
+
+**根因 = 在错误的数组里找玩家输入。** 三轮返工（generateRaw 钩子 → 全局 eventOn → 提示词数组猜消息）的共同错误是「以为能从当前手上的数据直接拿到玩家本句」。事实：
+
+1. **事件给的是整个提示词消息数组**（`generate_data.prompt` / `eventData.chat`），不是单条消息；
+2. 该数组元素**只有 `{role, content}`**，没有 `is_user` / `mes` / `message_id`（ST `setOpenAIMessages` 只产出 role/content）；
+3. 数组里 **`role:user` 有多条**（玩家本句 + jailbreak + persona alignment + 预设注入模板），转成 SendingMessage 后**结构完全同构，无字段可区分**；
+4. 玩家本句的 `mes` 进数组前还被 `getRegexedString`（用户正则）/ `appendFileContent` / reasoning 处理过，**content ≠ chat 里的原始 mes**。
+
+**结论：提示词数组「不承载」玩家本句的区分信息——不是挑哪条的问题，是这个数组没有可用的判定字段。**
+
+## 三、正确取法（定案，Dev 实现已按此落地）
+
+**读玩家原话 = 走 ST chat 数组（`getChatMessages`），不走提示词数组。**
+
+三级取法（严格优先）：
+1. **一级：`MESSAGE_SENT` 锚点**。`MESSAGE_SENT` 回调参数是 `chat_id`（ST `public/script.js` L5917：`chat.push(message)` 之后 `await eventSource.emit(MESSAGE_SENT, chat_id)`），即消息在 chat 数组的下标。用它 `getChatMessages(chat_id, { role:'user', hide_state:'unhidden' })` **精确锁**本轮玩家消息。
+2. **二级：`getChatMessages(-1, { role:'user', hide_state:'unhidden' }).at(-1)`** —— 最新用户楼（锚点缺失/陈旧时）。
+3. **三级：都取不到 → 直通原输入，不阻塞**，并在自检区标注「未取到」。
+
+**锚点防陈旧（必修）**：`swipe` / `regenerate` / `continue` 不触发 `MESSAGE_SENT`，会沿用上轮锚点 → 取到旧消息。所以锚点须过**单调性校验**：锚点楼的 `message_id` 必须 ≥ 当前最新用户楼的 `message_id`，否则弃用锚点走二级。清洗完成后重置锚点。
+
+## 四、如何排除预设模板文本（定案）
+
+**不靠文本特征，靠数据来源**：
+- 预设注入模板（jailbreak / persona alignment / 各种 `<tag>` 模板）是在**提示词组装时**塞进 `coreChat` 再转 SendingMessage 的，**它们不在 chat 数组**；
+- 所以**从 chat 数组取 = 天然排除所有注入模板**；反过来，从提示词数组取 = 天然混入模板（这就是 owner 早前拿到 117 字模板文本的原因）；
+- chat 数组的 `role:'user'` + `hide_state:'unhidden'` 双筛选，进一步排除隐藏楼层。
+
+## 五、写回（定案）
+
+- **唯一写回点 = `CHAT_COMPLETION_PROMPT_READY`** 的 `eventData.chat`（主聊天路径也发它：`openai.js` L1619，改完 `return [chat,...]` 带回）。
+- **`GENERATE_AFTER_DATA` 仅观测**（晚于 PROMPT_READY、改同批数据副本，写回会双重改写）。
+- **写回定位 = 用已知原话做前缀匹配**（取原话前 10 字在 `eventData.chat` 里找 `role:'user'` 且 content 含该前缀的那条），命中则改写 content；**未命中 → 直通并在自检标注「未定位到写回目标」**（owner 实测的「命中 #4」就是这个定位结果）。
+- 不能靠「内容相等」定位（正则/追加处理会改变 content），只能靠「前缀包含」+ 位置就近。
+
+## 六、勘误（上文早期结论，作废）
+
+| 早期结论（已作废） | 更正 |
+|---|---|
+| 「改写点首选 CHAT_COMPLETION_PROMPT_READY，但只覆盖 generateRaw 路径」 | **错**。主聊天 `prepareOpenAIMessages`（`openai.js` L1619）也发 PROMPT_READY，是主路径且比 GENERATE_AFTER_DATA 更早。 |
+| 「用全局 `getGlobalFn('eventOn')` 挂事件」 | **错**。扩展主窗口无全局 eventOn（仅 iframe predefine 注入）；改用 `SillyTavern.getContext().eventSource`（ADR-020 豁免，限收事件）。 |
+| 「从 `generate_data.prompt` 找最后一条 role:user 当玩家输入」 | **错**（本轮根因）。该数组无区分字段、混注入模板；必须走 chat 数组 + MESSAGE_SENT 锚点。 |
+| 「message_sent 是最前端改写点」 | **半错**。message_sent 只做「记录锚点 chat_id」，不是改写点；改写点 = PROMPT_READY。 |
+
+## 七、「扩展安装 + 助手实现效果」的能力边界（以本次实证为准）
+
+本实现 = **ST 扩展安装（manifest + 根 index.js，主窗口运行）+ 酒馆助手实现效果**（ADR-020）。主窗口能用到助手的能力范围，以本次实测与源码取证为准：
+
+| 能力 | 主窗口可用 | 走哪 |
+|---|---|---|
+| 事件收发送 | ✅（**唯一需原生**） | `SillyTavern.getContext().eventSource`（明示豁免，限此项） |
+| 清洗子会话 | ✅ | `window.TavernHelper.generateRaw` |
+| 读聊天/楼层 | ✅ | `TavernHelper.getChatMessages`（带 role/hide_state 筛选） |
+| 楼层 DOM | ✅ | `TavernHelper.retrieveDisplayedMessage`（内部指向 `window.parent.document`） |
+| 注入 | ✅ | `TavernHelper.injectPrompts` |
+| 写消息 | ✅ | `TavernHelper.setChatMessages` |
+| UI 挂载 | ✅ | 主窗口 `document` 直接操作 |
+
+即：**除「事件订阅」一项外，所有效果层在主窗口都能直接走 `window.TavernHelper`**（助手 `initTavernHelperObject()` 在主窗口挂了完整 API，且这些 API 不依赖 iframe 上下文）。「扩展安装」与「助手实现效果」不矛盾，本实现即为证明。
+
+## 八、已知风险登记（P3，本轮不改，备查）
+
+**风险**：若用户预设或其它插件用 `TavernHelper.setChatMessages` 把模板文本**写入 chat 数组**且标为 `role:'user'` / 非隐藏，则二级取法（`getChatMessages(-1, { role:'user', hide_state:'unhidden' })`）仍可能取到模板而非玩家原话。
+
+**技术依据**：`setChatMessages(chat_messages: Array<{message_id} & Partial<ChatMessage>>, ...)` 接受 `Partial<ChatMessage>`，含 `role` / `message` 字段（`@types/function/chat_message.d.ts` + `src/function/chat_message.ts` L212 起），因此「往 chat 写一条 role:user 的模板」在技术上完全可行；而 `getChatMessages` 的 role 判定基于 `chat_message.is_user`（`src/function/chat_message.ts` L91-99 `get_role`），写入时若同时设 `is_user:true` 即可被当成用户楼。
+
+**缓解现状**：一级（MESSAGE_SENT 锚点）不受影响——锚点是 ST 自己发的 `chat_id`，指向玩家真实发送的那条。**只有二级（最新用户楼兜底）暴露**。故：一级命中时安全；仅当锚点缺失/陈旧走二级时，才可能撞上此类模板。
+
+**将来排查线索**：若 owner 报「读到的输入是套话/模板」，优先检查 ① 是否走了二级兜底（自检区「本次读到的输入」的来源标注不是 `MESSAGE_SENT 锚点`）；② 是否有插件往 chat 写了 role:user 的模板。

@@ -55,6 +55,8 @@ export interface SelfCheckState {
   stateMachine: string;
   /** 清洗子会话 generateRaw 来源（TavernHelper 成员 / 全局 / 缺失）。 */
   generateRawSource?: 'tavernHelper' | 'global' | 'missing';
+  /** 最近一次清洗实际读到的用户输入（取证：一眼看到拿到了什么）。 */
+  lastReadInput?: string;
 }
 
 /** 浮层状态：可见性 / 进行中状态 / 条目列表 / 难度配置 / 注入状态 / 自检。 */

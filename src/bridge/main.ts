@@ -321,6 +321,10 @@ export function startStorytellerBridge(
     (rec) => {
       // 每次事件触发都更新计数与 payload 摘要（owner 发一句话后可见是否触发）。
       bumpEvent(rec.event, rec.detail);
+      // 取证：把最近一次实际读到的用户输入同步进自检区。
+      if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data') {
+        selfCheck = { ...selfCheck, lastReadInput: intercept?.lastReadInput() ?? '' };
+      }
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data' || rec.event === 'message_sent') {
         setStateMachine('已触发，待清洗');
         renderOverlayNow('idle', null, '事件已触发，清洗进行中…');

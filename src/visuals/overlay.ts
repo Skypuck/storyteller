@@ -135,6 +135,7 @@ export function renderOverlay(
           <div>状态：${escapeHtml(selfCheck.stateMachine)}</div>
           <div>事件源：${escapeHtml(selfCheck.eventSource)}</div>
           <div>generateRaw 来源：${escapeHtml(sourceLabel)}</div>
+          <div>本次读到的输入：${escapeHtml(selfCheck.lastReadInput ? `『${selfCheck.lastReadInput.slice(0, 30)}${selfCheck.lastReadInput.length > 30 ? '…' : ''}』` : '(尚无)')}</div>
           <div style="margin-top:4px">事件触发次数：</div>
           ${selfCheck.events.length === 0 ? '<div style="color:#ff7b72">（还没有注册到事件）</div>' : selfCheck.events.map((e) => `<div>· ${escapeHtml(e.event)}：${e.count} 次</div>`).join('')}
           <div style="margin-top:4px">最近一次事件收到：</div>

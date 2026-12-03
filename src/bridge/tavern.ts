@@ -24,11 +24,6 @@ export interface TavernHelperLike {
   // inject
   readonly injectPrompts: (prompts: unknown[], options?: { once?: boolean }) => { uninject?: () => void };
   readonly uninjectPrompts: (ids: string[]) => void;
-  // events
-  readonly eventOn: (
-    eventType: string,
-    listener: (...args: unknown[]) => void,
-  ) => { stop?: () => void };
   // generate（独立清洗会话需要；可选，缺失时会话抛错由调用方放行）
   readonly generateRaw?: (config: unknown) => Promise<unknown>;
   readonly generate?: (config: unknown) => Promise<unknown>;
@@ -59,7 +54,7 @@ export function requireTavernHelper(): TavernHelperLike {
   return th;
 }
 
-/** 事件名常量（与官方 @types/iframe/event.d.ts 对齐）。 */
+/** 事件名常量（与酒馆助手 tavern_events 对齐；注册请走 src/bridge/events.ts）。 */
 export const TAVERN_EVENTS = {
   MESSAGE_SENT: 'message_sent',
   MESSAGE_RECEIVED: 'message_received',

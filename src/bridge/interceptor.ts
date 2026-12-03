@@ -2,20 +2,18 @@
  * ============================================================================
  * 生成前提示词拦截器 — src/bridge/interceptor.ts
  * ----------------------------------------------------------------------------
- * 教训（docs/07 §九）：酒馆正常聊天发送**不走** TavernHelper.generateRaw，
- * 所以包装 generateRaw 永远收不到主发送 —— 实测圆点恒灰。
- * 正确做法：挂酒馆助手的 tavern_events，在**提示词组装完成后**改写用户消息内容：
- *   - CHAT_COMPLETION_PROMPT_READY：event_data.chat（SendingMessage[]，可改）
- *   - GENERATE_AFTER_DATA：generate_data.prompt（SendingMessage[]，可改）
- *   - GENERATE_AFTER_COMBINE_PROMPTS：result.prompt（合并后字符串，兜底替换）
- * 三者同时挂、谁先触发谁生效（同一轮用 inFlight 去重），并记录探针事实（哪个真触发）。
- * 铁律（AGENTS.md §2.5）：全程只走酒馆助手 API，不读原生酒馆实现。
- * 失败一律放行原输入，绝不阻塞主模型。
- * 本文件属 bridge 层。
+ * 教训（docs/07 §十）：TavernHelper.eventOn 不存在；事件 API 是父窗口/window 的
+ * **全局函数** eventOn（狐神抚预设实证：getFn(e) => D?.[e] || window?.[e]）。
+ * 修正：一律经 src/bridge/events.ts 的 registerEvent 挂载（取全局 eventOn + tavern_events）。
+ * 挂点（按 owner「点发送那一刻就能收到」要求，最前端优先）：
+ *   - MESSAGE_SENT：用户点发送、消息创建后触发（最前端，先拦截）
+ *   - CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA：提示词组装后（可改消息数组）
+ *   - GENERATION_AFTER_COMMANDS：生成前观测
+ * 铁律：全程只走酒馆助手体系（AGENTS.md §2.5）；失败放行原输入，不阻塞主模型。
  * ============================================================================
  */
 
-import { TavernHelperLike } from './tavern';
+import { registerEvent, EVENTS } from './events';
 
 /** 单条发送消息（SendingMessage 的最小子集）。 */
 export interface SendingMessageLike {
@@ -42,7 +40,7 @@ export interface InterceptOutcome {
 /** 清洗处理器：给原输入，返回结果（失败须自行兜底）。 */
 export type CleanseHandler = (rawInput: string, sourceEvent: string) => Promise<InterceptOutcome>;
 
-/** 探针记录：某个生成相关事件是否真的触发过。 */
+/** 探针记录。 */
 export interface ProbeRecord {
   event: string;
   at: number;
@@ -57,21 +55,13 @@ export interface PromptInterceptHandle {
   uninstall: () => void;
   /** 已成功挂上的事件名列表。 */
   attachedEvents: () => string[];
-  /** 探针记录（哪些事件真触发过、最近一次命中详情）。 */
+  /** 探针记录。 */
   probe: () => ProbeRecord[];
   /** 最近一次命中的事件名（未命中为 null）。 */
   lastHitEvent: () => string | null;
 }
 
-/** 事件名（与酒馆助手 @types/iframe/event.d.ts 的 tavern_events 对齐）。 */
-const EV = {
-  CHAT_COMPLETION_PROMPT_READY: 'chat_completion_prompt_ready',
-  GENERATE_AFTER_DATA: 'generate_after_data',
-  GENERATE_AFTER_COMBINE_PROMPTS: 'generate_after_combine_prompts',
-  GENERATION_AFTER_COMMANDS: 'GENERATION_AFTER_COMMANDS',
-} as const;
-
-/** 我们写回的文本里带的标记，用于避免二次清洗（幂等）。 */
+/** 我们写回的文本里带的标记，避免二次清洗（幂等）。 */
 export const CLEANSED_MARKER = '【已完成的裁定（必须遵守，不得改写结局）】';
 
 /** 从消息数组里找最后一条用户消息的下标。 */
@@ -88,18 +78,19 @@ export function findLastUserIndex(chat: readonly SendingMessageLike[]): number {
 export function shouldSkipCleanse(text: string): boolean {
   const t = text.trim();
   if (t.length === 0) return true;
-  if (t.includes(CLEANSED_MARKER)) return true; // 已清洗过，防二次
+  if (t.includes(CLEANSED_MARKER)) return true;
   return false;
 }
 
 /**
  * 安装提示词拦截器（多事件冗余挂载 + 探针）。
- * @param th 酒馆助手
+ * @param th 酒馆助手（仅用于读取消息/楼层等能力；事件注册走全局 eventOn）
  * @param handler 清洗处理器
- * @param log 日志输出（默认 console.debug）
+ * @param log 日志
+ * @param onProbe 探针回调（UI 计数）
  */
 export function installPromptInterceptors(
-  th: TavernHelperLike,
+  th: { getChatMessages?: (range: unknown) => Array<{ message?: string; role?: string }> },
   handler: CleanseHandler,
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
@@ -110,7 +101,6 @@ export function installPromptInterceptors(
   let inFlight = false;
   let lastHit: string | null = null;
 
-  // 探针：记录事件触发事实（不做改写，仅观测）。
   const record = (event: string, detail: string): void => {
     const rec: ProbeRecord = { event, at: Date.now(), detail };
     records.push(rec);
@@ -119,36 +109,32 @@ export function installPromptInterceptors(
     onProbe?.(rec);
   };
 
-  const attach = (eventName: string, listener: (payload: unknown) => void): void => {
-    if (typeof th.eventOn !== 'function') return;
-    try {
-      const ret = th.eventOn(eventName, listener as (m?: unknown) => void);
+  const attach = (eventName: string, listener: (...args: unknown[]) => void): void => {
+    const ret = registerEvent(eventName, listener);
+    if (ret) {
       stops.push(() => {
         try {
-          ret?.stop?.();
+          ret.stop();
         } catch {
           /* ignore */
         }
       });
       attached.push(eventName);
       log(`[Storyteller] 已挂事件 ${eventName}`);
-    } catch (err) {
-      log(`[Storyteller] 挂事件 ${eventName} 失败：${String(err)}`);
+    } else {
+      log(`[Storyteller] 挂事件 ${eventName} 失败（无全局 eventOn）`);
     }
   };
 
-  /**
-   * 核心：改写消息数组里的最后一条用户消息。
-   * 数组元素在宿主侧是同一对象引用，原地改 content 即可生效。
-   */
-  const cleanseMessageArray = async (
-    arr: unknown,
-    eventName: string,
-  ): Promise<void> => {
+  /** 核心：改写消息数组里的最后一条用户消息。 */
+  const cleanseMessageArray = async (arr: unknown, eventName: string): Promise<void> => {
     if (!Array.isArray(arr) || arr.length === 0) return;
     const list = arr as SendingMessageLike[];
     const idx = findLastUserIndex(list);
-    if (idx < 0) return;
+    if (idx < 0) {
+      record(eventName, `消息数组 ${list.length} 条，未找到用户消息`);
+      return;
+    }
     const raw = typeof list[idx].content === 'string' ? (list[idx].content as string) : '';
     if (shouldSkipCleanse(raw)) return;
     if (inFlight) {
@@ -174,36 +160,60 @@ export function installPromptInterceptors(
     }
   };
 
-  // ① 聊天补全提示词就绪（chat completion，最常见路径）
-  attach(EV.CHAT_COMPLETION_PROMPT_READY, (payload) => {
+  // ① MESSAGE_SENT：用户点发送、消息创建后触发（最前端拦截）
+  attach(EVENTS.MESSAGE_SENT, (...args) => {
+    const id = typeof args[0] === 'number' ? (args[0] as number) : null;
+    // 消息已入数组，从宿主读最后一条用户消息文本
+    let raw: string | null = null;
+    try {
+      const last = th.getChatMessages?.(-1);
+      if (Array.isArray(last) && last.length > 0) {
+        const msg = last[last.length - 1];
+        if (msg && typeof msg.message === 'string') raw = msg.message;
+      }
+    } catch {
+      /* ignore */
+    }
+    record(EVENTS.MESSAGE_SENT, raw ? `发送 id=${String(id)}，读到消息 ${raw.length} 字` : `发送 id=${String(id)}，未读到文本`);
+    if (raw && !shouldSkipCleanse(raw) && !inFlight) {
+      inFlight = true;
+      lastHit = EVENTS.MESSAGE_SENT;
+      void handler(raw, EVENTS.MESSAGE_SENT)
+        .then((outcome) => {
+          if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
+            // MESSAGE_SENT 时消息可能已入 chat 数组，尝试改写显示层（retrieveDisplayedMessage 之外）；
+            // 主要改写交给 ②③（拿到消息数组原地改），此处负责触发清洗与 UI。
+            record(EVENTS.MESSAGE_SENT, `清洗完成 → ${outcome.finalInput.length} 字`);
+          } else {
+            record(EVENTS.MESSAGE_SENT, `未改写（${outcome.error ?? '直通'}）`);
+          }
+        })
+        .catch((err) => record(EVENTS.MESSAGE_SENT, `异常 ${String(err)}`))
+        .finally(() => {
+          inFlight = false;
+        });
+    }
+  });
+
+  // ② 聊天补全提示词就绪（可改消息数组）
+  attach(EVENTS.CHAT_COMPLETION_PROMPT_READY, (payload) => {
     const data = payload as { chat?: unknown; dryRun?: boolean } | null;
     if (!data || data.dryRun) return;
-    void cleanseMessageArray(data.chat, EV.CHAT_COMPLETION_PROMPT_READY);
+    void cleanseMessageArray(data.chat, EVENTS.CHAT_COMPLETION_PROMPT_READY);
   });
 
-  // ② 数据组装后（生成前，含 prompt 数组）
-  attach(EV.GENERATE_AFTER_DATA, (payload) => {
+  // ③ 数据组装后（生成前，含 prompt 数组）
+  attach(EVENTS.GENERATE_AFTER_DATA, (payload) => {
     const data = payload as { prompt?: unknown; dry_run?: boolean } | null;
     if (!data || data.dry_run) return;
-    void cleanseMessageArray(data.prompt, EV.GENERATE_AFTER_DATA);
+    void cleanseMessageArray(data.prompt, EVENTS.GENERATE_AFTER_DATA);
   });
 
-  // ③ 提示词合并后（字符串兜底：把原话子串替换为清洗文本）
-  attach(EV.GENERATE_AFTER_COMBINE_PROMPTS, (payload) => {
-    const data = payload as { prompt?: unknown; dryRun?: boolean } | null;
-    if (!data || data.dryRun || typeof data.prompt !== 'string') return;
-    const promptText = data.prompt as string;
-    if (inFlight) return;
-    // 从提示词里找最后一段用户内容：用「我们已知的上一条用户消息」不可靠，
-    // 这里只做观测；真正的改写交给 ①②（拿到结构化消息数组）。
-    record(EV.GENERATE_AFTER_COMBINE_PROMPTS, `合并后提示词 ${promptText.length} 字`);
-  });
-
-  // ④ 命令后生成前：观测（确认发送链路时间点）
-  attach(EV.GENERATION_AFTER_COMMANDS, (payload) => {
+  // ④ 命令后生成前（观测）
+  attach(EVENTS.GENERATION_AFTER_COMMANDS, (payload) => {
     const option = payload as { quiet_prompt?: unknown } | null;
     const quiet = typeof option?.quiet_prompt === 'string' ? (option.quiet_prompt as string) : '';
-    record(EV.GENERATION_AFTER_COMMANDS, quiet ? `quiet_prompt ${quiet.length} 字` : '无 quiet_prompt');
+    record(EVENTS.GENERATION_AFTER_COMMANDS, quiet ? `quiet_prompt ${quiet.length} 字` : '无 quiet_prompt');
   });
 
   return {

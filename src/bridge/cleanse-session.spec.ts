@@ -10,7 +10,6 @@ const BASE_TH: TavernHelperLike = {
   retrieveDisplayedMessage: () => null,
   injectPrompts: () => ({}),
   uninjectPrompts: () => undefined,
-  eventOn: () => ({}),
 };
 
 function thWithGenerate(output: string | (() => Promise<string>)): TavernHelperWithGenerate {

@@ -21,6 +21,7 @@ import {
 import { TavernHelperLike, requireTavernHelper } from './tavern';
 import { runCleansingSession } from './cleanse-session';
 import { installPromptInterceptors, PromptInterceptHandle } from './interceptor';
+import { registerEvent, EVENTS } from './events';
 
 /**
  * ============================================================================
@@ -176,6 +177,12 @@ export function startStorytellerBridge(
   const setStateMachine = (s: string): void => {
     selfCheck = { ...selfCheck, stateMachine: s };
   };
+  // 事件注册结果（加载时显示：成功 / 失败）
+  let eventRegSummary = '（尚未安装拦截）';
+  const setEventRegSummary = (s: string): void => {
+    eventRegSummary = s;
+    selfCheck = { ...selfCheck, lastPayload: `${selfCheck.lastPayload || ''}\n事件注册：${s}`.trim() };
+  };
 
   // —— 浮层（状态点 + 难度设置 + 自检）——
   const renderOverlayNow = (status: OverlayState['status'], stepLabel: string | null, statusText: string): void => {
@@ -304,12 +311,21 @@ export function startStorytellerBridge(
     (rec) => {
       // 每次事件触发都更新计数与 payload 摘要（owner 发一句话后可见是否触发）。
       bumpEvent(rec.event, rec.detail);
-      if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data') {
+      if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data' || rec.event === 'message_sent') {
         setStateMachine('已触发，待清洗');
         renderOverlayNow('idle', null, '事件已触发，清洗进行中…');
       }
     },
   );
+
+  // 事件注册结果写进自检区（区分「注册失败」与「注册成功但不触发」）。
+  const attached = intercept.attachedEvents();
+  if (attached.length === 0) {
+    setEventRegSummary('失败（无全局 eventOn / 事件名不识别）');
+  } else {
+    setEventRegSummary(`成功（${attached.join(', ')}）`);
+  }
+  renderOverlayNow('idle', null, '待机，发送消息开始清洗');
 
   (globalThis as Record<string, unknown>)[STORYTELLER_RUNTIME_KEY] = {
     version: STORYTELLER_VERSION,
@@ -323,25 +339,24 @@ export function startStorytellerBridge(
     }),
   } satisfies StorytellerRuntime;
 
-  renderOverlayNow('idle', null, '待机，发送消息开始清洗');
   console.info(
-    `[Storyteller] v${STORYTELLER_VERSION} 已启动；拦截事件: ${intercept.attachedEvents().join(', ') || '(无)'}`,
+    `[Storyteller] v${STORYTELLER_VERSION} 已启动；事件注册: ${attached.join(', ') || '(无)'}`,
   );
 
   // 楼层事件：楼层渲染后把最近一次条目改挂到该楼层（更像一条楼层）。
-  try {
-    th.eventOn('user_message_rendered', (...args) => {
-      const id = typeof args[0] === 'number' ? (args[0] as number) : null;
-      if (id === null || !lastEntry) return;
-      try {
-        mountFloorEntry(th, { ...lastEntry, messageId: id });
-      } catch (err) {
-        console.debug('[Storyteller] 楼层面板改挂失败:', String(err));
-      }
-    });
-  } catch (err) {
-    console.debug('[Storyteller] 楼层事件挂载失败:', String(err));
-  }
+  const floorStop = registerEvent(EVENTS.USER_MESSAGE_RENDERED, (...args) => {
+    const id = typeof args[0] === 'number' ? (args[0] as number) : null;
+    if (id === null || !lastEntry) return;
+    try {
+      mountFloorEntry(th, { ...lastEntry, messageId: id });
+    } catch (err) {
+      console.debug('[Storyteller] 楼层面板改挂失败:', String(err));
+    }
+  });
+  if (!floorStop) console.warn('[Storyteller] 楼层事件 user_message_rendered 注册失败');
 
-  window.addEventListener('pagehide', () => intercept?.uninstall(), { once: true });
+  window.addEventListener('pagehide', () => {
+    intercept?.uninstall();
+    floorStop?.stop();
+  }, { once: true });
 }

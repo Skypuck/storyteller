@@ -125,3 +125,56 @@
 
 ### 9.5 待补充文档
 - 本次未成文结论已并入本 §九（真实链路证据、generateRaw 定位、正确挂载点候选、楼层式 UI 设计）；06 号方向文档维持主依赖结论不变。
+
+---
+
+## 十、关键突破（2026-12-05）：eventOn 不在 TavernHelper 上，而是父窗口/window 的全局函数
+
+### 10.1 现象与结论
+- owner 两次实测：自检区「没有任何数字涨、状态一直待清洗、事件没收到」→ 拦截从未生效。
+- 根因：我们一直调 `th.eventOn(...)`（即 `window.TavernHelper.eventOn`），**但 TavernHelper 对象上根本没有 eventOn 方法** → 四个事件一个都挂不上。
+
+### 10.2 证据一：官方类型里 eventOn 是独立全局声明，不在 TavernHelper 接口内
+- `@types/iframe/event.d.ts`：`declare function eventOn<T extends EventType>(event_type: T, listener: ListenerType[T]): EventOnReturn;`
+  —— 是**全局函数声明**，不在 `tavern_events` 也不在 TavernHelper 对象里。
+- `@types/function/index.d.ts`：`interface Window { TavernHelper: { ... } }`，其内部成员逐项为
+  audio / builtin / character / chat_message / displayed_message / extension / file / generate /
+  global / import_raw / lorebook / macro_like / persona / preset / raw_character / script / slash /
+  tavern_regex / util / variables / version / worldbook —— **通篇无 eventOn / eventEmit / eventMakeLast**。
+
+### 10.3 证据二：狐神抚预设内嵌脚本的取法与用法（最直接）
+从 `reference/preset-v19.7.7-fox.json` 提取（脚本在预设里内嵌）：
+```js
+let D, R;
+try {
+  D = window.parent !== window ? window.parent : window;   // iframe 时取父窗口
+  R = D.document;
+} catch (e) { D = window; R = document; }
+
+function getFn(e) { return D?.[e] || window?.[e]; }        // 从父窗口或 window 拿全局
+const eventOn = (...e) => getFn("eventOn")?.(...e);
+const eventEmit = (...e) => getFn("eventEmit")?.(...e);
+const K = getFn("tavern_events") || { GENERATION_STARTED: "generation_started", ... };
+```
+注册处（同文件）：
+```js
+const e = getFn("eventOn");
+const t = getFn("tavern_events") || K;
+if (typeof e !== "function" || !t?.MESSAGE_SENT) { log("[发送时分析] 注册失败：缺少 eventOn 或 MESSAGE_SENT"); return; }
+ge = e(t.MESSAGE_SENT, (...) => { ... });
+```
+- 结论：狐神抚也是「从 `parent`/`window` 拿全局 `eventOn` + `tavern_events`」，
+  且它监听的是 **`tavern_events.MESSAGE_SENT`（'message_sent'）** —— 用户点发送那一刻。
+
+### 10.4 证据三：龙血玄黄用酒馆原生 eventSource（另一条路，不采用）
+- `init.ts`：`SillyTavern_API_ACU.eventSource.on(SillyTavern_API_ACU.eventTypes.X, fn)`、`eventSource.makeLast(...)`。
+- 这是**原生酒馆**事件源，违反 AGENTS.md §2.5（主依赖助手），因此**不采用**。
+
+### 10.5 修正实施
+- 新增 `src/bridge/events.ts`：`getGlobalFn(name)`（父窗口 → window → globalThis 逐级取，狐神抚同款）、
+  `getTavernEvents()`、`registerEvent(name, cb)`、`probeEventApi()`。
+- `interceptor.ts`：改用 `registerEvent`；挂载点按 owner 要求**最前端优先**：
+  `message_sent`（点发送即触发）→ `chat_completion_prompt_ready` / `generate_after_data`（改消息数组）→ `GENERATION_AFTER_COMMANDS`（观测）。
+- `tavern.ts`：从 `TavernHelperLike` **移除 eventOn**（它不属于 TavernHelper 接口）。
+- 自检区新增「事件注册：成功（…）/ 失败」——刷新即可区分「注册失败」与「注册成功但不触发」。
+- 单测 70 → 73（全局事件系统 + MESSAGE_SENT 拦截）；check 全绿，build 双产物正常。

@@ -129,3 +129,16 @@
   - **失败一律放行原输入**（超时/非 JSON/Zod 不过）。
   - **楼层式对照 UI**（owner 要求，参考狐忆）：聊天流插入一条像楼层的条目，默认显示**原话**，下拉展开**润色后提示词** + 判定字段 + 掷骰结果 + 诊断；挂载 楼层 → 聊天区 → body 三级。
 - **原因**：挂点必须是主发送真的经过的路径；事件数组改写是酒馆助手给的、能真正影响主模型生成的最直接机制；探针把「哪个事件真触发」变成事实而非猜测。
+
+---
+
+## ADR-015：事件注册必须用父窗口/window 的全局 eventOn（不在 TavernHelper 对象上）
+
+- **背景**：ADR-014 改挂 tavern_events 事件后，owner 两次实测仍全灰、自检区无事件触发。证据（docs/07 §十）：官方 `@types/function/index.d.ts` 的 `TavernHelper` 接口**没有 eventOn**；`@types/iframe/event.d.ts` 里 `eventOn` 是**全局函数声明**；狐神抚预设内嵌脚本的写法是 `getFn = (e) => D?.[e] || window?.[e]`，其中 `D = window.parent !== window ? window.parent : window`，然后 `const eventOn = (...e) => getFn("eventOn")?.(...e)`。
+- **决定**：
+  - 新增 `src/bridge/events.ts`：`getGlobalFn(name)` 按 **父窗口 → window → globalThis** 逐级取（狐神抚同款），提供 `getTavernEvents()` / `registerEvent(name, cb)` / `probeEventApi()`。
+  - 从 `TavernHelperLike` 接口删除 `eventOn`（本就不存在，留着会误导）。
+  - 拦截挂点按 owner「点发送那一刻」要求：**`message_sent` 为最前端**，`chat_completion_prompt_ready` / `generate_after_data` 负责原地改写消息数组，`GENERATION_AFTER_COMMANDS` 仅观测。
+  - 自检区新增**事件注册结果**（成功列出事件名 / 失败提示），刷新即区分「注册失败」与「注册成功但不触发」。
+  - 不采用龙血玄黄的 `SillyTavern.getContext().eventSource.on`（原生酒馆，违 AGENTS.md §2.5）。
+- **原因**：事件注册位置弄错，后面所有链路（探针、清洗、改写、UI）都无从谈起；先用镜像实证把注册打通，才能让自检从「全灰」变为可区分。

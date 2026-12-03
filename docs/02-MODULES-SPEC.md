@@ -60,6 +60,8 @@
    - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
    - 清洗后**原地改写其 `content`**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
    - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
+   - **preferLast 接线**：改写事件（首选/备选）注册时传 `{ preferLast: true }` → `channel-iframe` 优先 `eventMakeLast`（保证我们的改写最后跑、不被后续监听器覆盖），取不到回落 `eventOn`。
+   - **幂等**：`handledRaws` 集合（按原话记录本回合已清洗，不依赖改写标记——两个事件可能给不同数组，备选拿到的原话不带标记）；`MESSAGE_SENT`（新回合）清空集合；集合上限 20 条防无限增长。
    - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则宿主 `await emit(...)` 永久挂起）；8s 硬超时，超时/失败 resolve 回原输入。
 4. **UI 挂载**：脚本 iframe 隐藏 → **所有 DOM 挂父窗口**（`src/bridge/dom-host.ts` 收口：`getHostDocument()`/`getHostWindow()`；狐神抚同款 `D = parent, R = D.document`）。
 5. **清洗子会话**：`TavernHelper.generateRaw`（**真实成员**，docs/08 最终版）→ `resolveGenerateRaw` 先对象成员、后全局（iframe 回落）；静默、无历史、ordered_prompts；来源写进自检区。

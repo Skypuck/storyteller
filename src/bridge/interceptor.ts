@@ -107,6 +107,13 @@ export function installPromptInterceptors(
   const stops: Array<() => void> = [];
   let inFlight = false;
   let lastHit: string | null = null;
+  /**
+   * 本回合已处理过的原话集合（防「首选 + 备选」双事件对同一消息洗两次）。
+   * 不依赖改写后的标记：两个事件可能给不同的数组（一个从 chat 重建、一个给 prompt），
+   * 备选拿到的原话不带标记，仅靠 CLEANSED_MARKER 拦不住 → 用原话本身做幂等键。
+   * 由 MESSAGE_SENT（新一回合举行）重置。
+   */
+  const handledRaws = new Set<string>();
 
   const record = (event: string, detail: string): void => {
     const rec: ProbeRecord = { event, at: Date.now(), detail };
@@ -153,6 +160,12 @@ export function installPromptInterceptors(
       }
       const raw = typeof list[idx].content === 'string' ? (list[idx].content as string) : '';
       if (shouldSkipCleanse(raw)) return;
+      // 幂等：本回合已对这句原话洗过（可能是首选事件洗的）→ 备选直接跳过，
+      // 不重复调 LLM、不重复改写（Linger 留意 1）。
+      if (handledRaws.has(raw)) {
+        record(eventName, `同一原话本回合已清洗过，跳过（幂等）`);
+        return;
+      }
       if (inFlight) {
         log('[Storyteller] 已有清洗在进行，跳过本次（防递归）');
         return;
@@ -164,6 +177,12 @@ export function installPromptInterceptors(
         const outcome = await handler(raw, eventName);
         if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
           list[idx].content = outcome.finalInput;
+          handledRaws.add(raw);
+          // 防御集合无限增长：只保留最近 20 条
+          if (handledRaws.size > 20) {
+            const oldest = handledRaws.values().next().value;
+            if (typeof oldest === 'string') handledRaws.delete(oldest);
+          }
           record(eventName, `已改写用户消息 → ${outcome.finalInput.length} 字`);
         } else {
           record(eventName, `未改写（${outcome.error ?? '直通原输入'}）`);
@@ -184,6 +203,8 @@ export function installPromptInterceptors(
   //   此监听器是同步的（不返回 promise），只做记录，不参与时序乙。
   attach(EVENTS.MESSAGE_SENT, (...args) => {
     const id = typeof args[0] === 'number' ? (args[0] as number) : null;
+    // 新一回合：清空幂等集合（上一回合的原话不应阻止本回合清洗）。
+    handledRaws.clear();
     record(EVENTS.MESSAGE_SENT, `发送意图 id=${String(id ?? '(未知)')}`);
   });
 

@@ -10,9 +10,9 @@ import { getGlobalFn, registerEvent } from './events';
 import type { EventChannel, EventHandler } from './channel-types';
 
 /**
- * 事件拦截器单元测试 — 通道 B（eventSource）+ 时序乙（await 清洗）。
- * 模拟一个「async emit、逐条 await 监听器」的 eventSource（Investigator 实证：
- * ST public/lib/eventemitter.js 的 emit 是 async，`await listeners[i].apply(...)`）。
+ * 事件拦截器单元测试 — 方案 A（iframe eventOn）+ 时序乙（await 清洗）。
+ * 模拟一个「async emit、逐条 await 监听器」的通道（Investigator 实证：
+ * 助手事件源 emit 是 async，`await listeners[i].apply(...)`）。
  */
 
 /** 模拟 EventChannel：注册 + async emit（逐条 await 监听器返回值）。 */
@@ -215,5 +215,53 @@ describe('installPromptInterceptors — 方案 A（iframe eventOn）挂载与改
     const chat = [{ role: 'user', content: '原' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(chat[0].content).toBe('原');
+  });
+
+  it('幂等：同一原话被首选+备选先后触发，只洗一次（不重复调 LLM/不重复改写）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    installPromptInterceptors(channel, handler);
+
+    // 首选事件拿到 chat 数组
+    const chat = [{ role: 'user', content: '原话' }];
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(chat[0].content).toBe('洗过-原话');
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    // 备选事件拿到另一个数组（从原始 chat 重建，原话不带标记）——同一原话，应跳过
+    const prompt = [{ role: 'user', content: '原话' }];
+    await channel.emit('generate_after_data', { prompt, dry_run: false });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(prompt[0].content).toBe('原话'); // 未被重复改写
+  });
+
+  it('幂等：MESSAGE_SENT（新回合）清空集合后，相同原话可再次清洗', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    installPromptInterceptors(channel, handler);
+
+    const chat1 = [{ role: 'user', content: '原话' }];
+    await channel.emit('chat_completion_prompt_ready', { chat: chat1, dryRun: false });
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    // 新一回合：MESSAGE_SENT 清空集合
+    await channel.emit('message_sent', 1);
+    const chat2 = [{ role: 'user', content: '原话' }];
+    await channel.emit('chat_completion_prompt_ready', { chat: chat2, dryRun: false });
+    expect(handler).toHaveBeenCalledTimes(2);
   });
 });

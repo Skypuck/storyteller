@@ -15,7 +15,7 @@
  * ============================================================================
  */
 
-import type { EventChannel, EventHandler } from './channel-types';
+import type { EventChannel, EventHandler, OnOptions } from './channel-types';
 
 /**
  * 助手 iframe 环境的事件通道：直接调全局 eventOn。
@@ -25,15 +25,17 @@ export function createIframeEventChannel(): EventChannel {
   const stops: Array<() => void> = [];
   const attached: Array<{ event: string; handler: EventHandler }> = [];
 
-  const getEventOn = (): ((event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void) | null => {
+  /** 取全局某个事件 API 函数（iframe 自身 window 优先，回退 parent；狐神抚 getFn 同款）。 */
+  const getGlobalEventFn = (
+    name: string,
+  ): ((event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void) | null => {
     try {
       const g = globalThis as Record<string, unknown>;
-      // iframe 里 eventOn 挂在自己的 window 上；兜底再试 parent
-      const self = g['eventOn'];
+      const self = g[name];
       if (typeof self === 'function') {
         return self as (event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void;
       }
-      const parent = (g['parent'] as Record<string, unknown> | undefined)?.['eventOn'];
+      const parent = (g['parent'] as Record<string, unknown> | undefined)?.[name];
       if (typeof parent === 'function') {
         return parent as (event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void;
       }
@@ -43,15 +45,20 @@ export function createIframeEventChannel(): EventChannel {
     }
   };
 
+  const getEventOn = () => getGlobalEventFn('eventOn');
+
   return {
     kind: 'iframe-eventOn',
     isAvailable: () => getEventOn() !== null,
     describe: () => '助手脚本（iframe）· 全局 eventOn',
-    on(eventName: string, handler: EventHandler): boolean {
-      const eventOn = getEventOn();
-      if (!eventOn) return false;
+    on(eventName: string, handler: EventHandler, options?: OnOptions): boolean {
+      // preferLast：优先 eventMakeLast（保证我们的改写最后跑、不被后续监听器覆盖），
+      // 取不到再回落普通 eventOn（功能不降级，仅顺序不保证）。
+      const makeLast = options?.preferLast ? getGlobalEventFn('eventMakeLast') : null;
+      const registerFn = makeLast ?? getEventOn();
+      if (!registerFn) return false;
       try {
-        const ret = eventOn(eventName, handler as (...a: unknown[]) => void);
+        const ret = registerFn(eventName, handler as (...a: unknown[]) => void);
         if (ret && typeof ret.stop === 'function') {
           stops.push(() => ret.stop?.());
         }

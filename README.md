@@ -10,22 +10,19 @@
 
 ## 安装步骤（30 秒）
 
-### 方式（唯一）：酒馆助手全局脚本（推荐）
+### 方式（唯一）：ST 扩展安装通道（酒馆插件系统）
 
-> 方案 A（owner 2026-12-05 最终拍板）：引擎以**酒馆助手脚本**形态运行，
-> 运行在助手创建的 iframe 里，事件用 iframe 全局 `eventOn`，完全符合
-> 「只走酒馆助手」铁律，无需原生酒馆豁免。**不再走 ST 扩展通道安装。**
+> 最终形态（owner 2026-12-05 拍板）：**ST 扩展安装通道 + 酒馆助手实现效果，两者都要**。
+> 安装走酒馆插件系统（manifest.json + 根 index.js，扩展安装器识别）；
+> 运行后的一切（事件、清洗、掷骰、注入、UI）靠**酒馆助手**能力实现，不依赖原生酒馆私有实现。
+> 与龙血玄黄模式一致：插件形态安装，能力通过助手/脚本机制提供。
 
-1. 进入 **酒馆助手** 面板 → **全局脚本** → **新建脚本**
-2. 粘贴下面这一行，保存并启用：
-
-```js
-import 'https://testingcf.jsdelivr.net/gh/Skypuck/storyteller/dist/narrative-engine.js'
-```
-
+1. 打开 SillyTavern，点顶栏 **扩展** 图标 → **安装扩展程序**
+2. 粘贴 `https://github.com/Skypuck/storyteller` → 安装并启用
 3. 刷新酒馆页面（输入 `/reload-page` 回车，或 F5）
 
-> 旧版「ST 扩展通道安装（manifest.json）」已作废（主窗口没有 iframe 全局 eventOn，事件收不到）。
+> 前提：必须已安装并启用**酒馆助手**（见上）。
+> 历史：早期「助手全局脚本」形态（方案 A）与「扩展 + eventSource 豁免」（方案 B）均已作废，A/B 是伪二选一；现行 = 扩展安装 + 助手实现效果。
 
 ## 使用说明
 
@@ -49,16 +46,22 @@ jsdelivr CDN 缓存约 12 小时刷新一次；可到 https://www.jsdelivr.com/t
 ```bash
 npm install
 npm run check   # 类型检查 + 单元测试
-npm run build   # 生成 dist/narrative-engine.js 单文件产物
+npm run build   # 双产物：dist/narrative-engine.js（CDN/脚本）+ 根 index.js（扩展入口）
 ```
 
-## 架构（简）
+## 仓库结构
 
-- `src/kernel/` — 微内核：插件注册、钩子调度、快照回滚
+- `src/kernel/` — 微内核（EngineKernel + Zod 契约）
 - `src/plugins/` — 插件：D20 裁决器（含难度提取器契约，未来可扩展自然语言难度清洗）
-- `src/prompts/` — 提示词模板集中管理
-- `src/bridge/` — 酒馆助手适配层
+- `src/prompts/` — 提示词模板（清洗 / D20 注入）
+- `src/bridge/` — 酒馆适配层（助手主依赖 + 事件通道 + 拦截器 + 清洗会话 + DOM 宿主收口）
+- `src/visuals/` — 可视化 UI（浮层 / 楼层条目 / 设置窗 / 拖动）
+- `src/pipeline/` — 清洗会话纯逻辑
+- `docs/` — 技术文档与决策记录（STATUS / ADR / 取证 / 审计）
 
-## 许可证
+## 文档
 
-MIT
+- 架构与管线：`docs/01-ARCHITECTURE.md`
+- 模块规格：`docs/02-MODULES-SPEC.md`
+- 进度看板：`docs/STATUS.md`
+- 决策记录（ADR）：`docs/DECISIONS.md`

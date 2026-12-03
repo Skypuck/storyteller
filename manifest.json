@@ -9,5 +9,5 @@
   "version": "0.1.0",
   "homePage": "https://github.com/Skypuck/storyteller",
   "auto_update": true,
-  "_note": "【已作废 2026-12-05】ST 扩展通道安装方式不再使用（owner 最终拍板方案 A：酒馆助手全局脚本）。manifest 仅留档备查；现行安装见 README「酒馆助手全局脚本」路径。"
+  "_note": "【现行形态 2026-12-05 最终口径】ST 扩展安装通道 + 酒馆助手实现效果（owner 拍板）。扩展安装器识别本 manifest + 根 index.js；运行效果层（事件/清洗/掷骰/注入/UI）经酒馆助手能力实现，不依赖原生私有实现。"
 }

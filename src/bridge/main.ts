@@ -369,8 +369,7 @@ export function startStorytellerBridge(
   }, { once: true });
 }
 
-// 方案 A（owner 2026-12-05 最终拍板）：本 bundle 作为「酒馆助手脚本」加载即自启动。
-// 助手把脚本装进隐藏 iframe，这里在 iframe 环境（或直载页面）里幂等启动一次。
+// 最终定案（ADR-020）：ST 扩展安装 → 主窗口加载即幂等启动一次。
 // Node/测试环境无 window，不自动启动（由测试显式调 ensureBridgeStarted）。
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   ensureBridgeStarted();

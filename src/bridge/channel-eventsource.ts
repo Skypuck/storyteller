@@ -76,7 +76,7 @@ export function resolveEventName(key: string, fallback: string): string {
  * 监听器返回 promise 时宿主 emit 会 await 它（时序乙）。
  */
 export function createEventSourceChannel(): EventChannel {
-  const registered: Array<{ event: string; handler: EventHandler }> = [];
+  const registered: Array<{ event: string; original: EventHandler; handler: EventHandler }> = [];
 
   return {
     kind: 'st-eventSource',
@@ -95,7 +95,7 @@ export function createEventSourceChannel(): EventChannel {
         } else {
           return false;
         }
-        registered.push({ event: eventName, handler: wrapped });
+        registered.push({ event: eventName, original: handler, handler: wrapped });
         return true;
       } catch (err) {
         console.warn(`[Storyteller] eventSource 注册 ${eventName} 失败：`, String(err));
@@ -105,7 +105,8 @@ export function createEventSourceChannel(): EventChannel {
     remove(eventName: string, handler: EventHandler): boolean {
       const es = getEventSource();
       if (!es) return false;
-      const idx = registered.findIndex((r) => r.event === eventName && r.handler === handler);
+      // 按原始 handler 匹配（调用方传的是注册时的回调）
+      const idx = registered.findIndex((r) => r.event === eventName && r.original === handler);
       if (idx < 0) return false;
       const { event, handler: h } = registered[idx];
       try {

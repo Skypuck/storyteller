@@ -19,7 +19,7 @@ import {
   VisualizationConfig,
 } from './types';
 import { TavernHelperLike, requireTavernHelper } from './tavern';
-import { runCleansingSession } from './cleanse-session';
+import { CleanseError, runCleansingSession } from './cleanse-session';
 import { installPromptInterceptors, PromptInterceptHandle } from './interceptor';
 import { registerEvent, EVENTS } from './events';
 
@@ -285,6 +285,10 @@ export function startStorytellerBridge(
       return { cleansed: true, rawInput, finalInput: outcome.writeBackText, sourceEvent };
     } catch (err) {
       setStateMachine('失败');
+      // 失败也回填 generateRaw 来源（owner 最需要看到「找不到 generateRaw」）
+      if (err instanceof CleanseError) {
+        selfCheck = { ...selfCheck, generateRawSource: err.generateRawSource };
+      }
       cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };
       renderOverlayNow('error', null, '清洗失败，已放行原输入');
       console.warn('[Storyteller] 清洗失败，放行原输入:', String(err));

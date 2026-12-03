@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { extractJsonObject, runCleansingSession } from './cleanse-session';
+import { CleanseError, extractJsonObject, resolveGenerateRaw, runCleansingSession } from './cleanse-session';
 import { TavernHelperLike } from './tavern';
 
 /** 独立清洗会话单元测试 — 解析容错 / Zod 校验 / 掷骰接线 / 失败抛错。
@@ -96,6 +96,34 @@ describe('runCleansingSession — 正常链路', () => {
   });
 });
 
+describe('resolveGenerateRaw — 取值顺序（先对象成员 → 再全局回落）', () => {
+  it('TavernHelper 有 generateRaw → 取成员（source=tavernHelper）', () => {
+    const th = thWithGenerateRaw('{}');
+    const r = resolveGenerateRaw(th);
+    expect(r.source).toBe('tavernHelper');
+    expect(typeof r.fn).toBe('function');
+  });
+
+  it('成员缺失、全局有 → 回落全局（source=global）', () => {
+    const th = thWithoutGenerateRaw();
+    vi.stubGlobal('generateRaw', async () => '{}');
+    try {
+      const r = resolveGenerateRaw(th);
+      expect(r.source).toBe('global');
+      expect(typeof r.fn).toBe('function');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('成员与全局都无 → source=missing、fn=null', () => {
+    const th = thWithoutGenerateRaw();
+    const r = resolveGenerateRaw(th);
+    expect(r.source).toBe('missing');
+    expect(r.fn).toBeNull();
+  });
+});
+
 describe('runCleansingSession — 失败必须抛错（调用方放行原输入）', () => {
   it('无 generateRaw → 抛错', async () => {
     const th = thWithoutGenerateRaw();
@@ -131,14 +159,26 @@ describe('runCleansingSession — 失败必须抛错（调用方放行原输入�
     ).rejects.toThrow(/超时/);
   });
 
-  it('generateRaw 抛错 → 冒泡（调用方兜底）', async () => {
+  it('无 generateRaw → 抛 CleanseError 且携带 source=missing（自检区能显示）', async () => {
+    const th = thWithoutGenerateRaw();
+    await expect(
+      runCleansingSession(th, '撬门', { difficulty: 1, targetDC: 12 }),
+    ).rejects.toMatchObject({ name: 'CleanseError', generateRawSource: 'missing' });
+  });
+
+  it('generateRaw 抛错 → 冒泡为 CleanseError 且携带 source', async () => {
     const failing = vi.fn(async () => {
       throw new Error('API 挂了');
     });
     const th = thWithGenerateRaw(failing);
     await expect(
       runCleansingSession(th, '撬门', { difficulty: 1, targetDC: 12 }),
-    ).rejects.toThrow(/API 挂了/);
+    ).rejects.toMatchObject({ name: 'CleanseError', generateRawSource: 'tavernHelper' });
+  });
+
+  it('CleanseError 是 Error 子类（可被 instanceof 捕获）', () => {
+    expect(new CleanseError('x', 'missing')).toBeInstanceOf(Error);
+    expect(new CleanseError('x', 'missing').generateRawSource).toBe('missing');
   });
 });
 

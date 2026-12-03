@@ -111,6 +111,17 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 /** 清洗子会话用的 generateRaw 来源（自检区显示）。 */
 export type GenerateRawSource = 'tavernHelper' | 'global' | 'missing';
 
+/** 清洗会话错误：携带 generateRaw 来源，供调用方回填自检区。 */
+export class CleanseError extends Error {
+  /** generateRaw 来源（自检区显示）。 */
+  readonly generateRawSource: GenerateRawSource;
+  constructor(message: string, generateRawSource: GenerateRawSource) {
+    super(message);
+    this.name = 'CleanseError';
+    this.generateRawSource = generateRawSource;
+  }
+}
+
 /** 取 generateRaw：优先 TavernHelper 对象成员（真实存在，两模式都有），取不到回落全局（iframe 模式）。 */
 export function resolveGenerateRaw(
   th: TavernHelperWithGenerate,
@@ -138,7 +149,10 @@ export async function runCleansingSession(
   // 方式 A（iframe）全局 generateRaw 可能也有，作回落。来源写进 outcome 供自检区显示。
   const resolved = resolveGenerateRaw(th);
   if (!resolved.fn) {
-    throw new Error('未找到 generateRaw（TavernHelper 成员与全局均无），无法运行独立清洗会话。');
+    throw new CleanseError(
+      '未找到 generateRaw（TavernHelper 成员与全局均无），无法运行独立清洗会话。',
+      resolved.source,
+    );
   }
   const callGenerate = resolved.fn;
 
@@ -155,13 +169,21 @@ export async function runCleansingSession(
   if (options.customApi) config.custom_api = options.customApi;
 
   const timeoutMs = options.timeoutMs ?? CLEANSE_TIMEOUT_MS;
-  const raw = await withTimeout(callGenerate(config), timeoutMs);
+  let raw: unknown;
+  try {
+    raw = await withTimeout(callGenerate(config), timeoutMs);
+  } catch (err) {
+    throw new CleanseError(
+      `清洗会话失败：${err instanceof Error ? err.message : String(err)}`,
+      resolved.source,
+    );
+  }
   const text = typeof raw === 'string' ? raw : String(raw ?? '');
 
   // 解析 + Zod 校验（外部 LLM 输出不可信 → 失败即抛，不猜）。
   const parsed = extractJsonObject(text);
   if (parsed === undefined) {
-    throw new Error('清洗会话输出不是合法 JSON。');
+    throw new CleanseError('清洗会话输出不是合法 JSON。', resolved.source);
   }
   // LLM 只产出判定信息（difficulty 由全局设置注入）。
   const fromLlm = CleansedJudgmentFromLlmSchema.parse(parsed);

@@ -43,3 +43,35 @@
 ## 模块 D：记忆与 Wiki 清洗系统（Memory & Wiki Archiver）
 1. **混合检索：** 结构化表格存储硬状态（属性、关系、物品）；IndexedDB + 轻量向量/标签检索存储历史片段。
 2. **Wiki 规范清洗：** 每轮结束后由轻量模型将本轮对话压缩为标准 Wiki 条目（含时间、地点、关联实体 `[[名称]]`、核心事实与状态变更），严格约束“只归纳已发生事实，禁止脑补未发生情节”。
+
+## 模块 E：事件系统与提示词拦截器（Event System & Interceptor）
+
+> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定）。事件通道 A/B 等 owner 拍板后按选型接线。
+
+1. **事件注册（二选一，未定）**：
+   - 方式 A（助手脚本 iframe）：全局 `eventOn`（`src/iframe/predefine.js` 注入；完全符合 AGENTS.md §2.5）。
+   - 方式 B（ST 扩展主窗口）：`SillyTavern.getContext().eventSource.on`（原生酒馆事件源，需 ADR 豁免；龙血玄黄插件模式同款）。
+   - `TavernHelper` 上**没有** `eventOn` 成员；扩展主窗口也**没有**全局 `eventOn`（docs/08 结论一）。
+2. **事件职责（Linger 裁定）**：
+   - `message_sent` —— **仅记录发送意图**（提示词未组装、时序不可靠；`getChatMessages(-1)` 可能拿到上一条）。
+   - `generate_after_data` / `chat_completion_prompt_ready` —— **改写点二选一**（`generate_data.prompt` / `event_data.chat`：`SendingMessage[]`，可原地改）。
+   - `GENERATION_AFTER_COMMANDS` —— 观测（quiet_prompt）。
+3. **消息数组改写契约**：
+   - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
+   - 清洗后**原地改写其 `content`**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
+   - 失败（超时/非 JSON/Zod 不过）**一律放行原输入**。
+4. **清洗子会话**：`TavernHelper.generateRaw`（**真实成员**，docs/08 最终版）→ `resolveGenerateRaw` 先对象成员、后全局（iframe 回落）；静默、无历史、ordered_prompts；来源写进自检区。
+5. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
+
+## 模块 F：可视化诊断（Visuals / Self-Check）
+
+> 新增（2026-12-05，docs/09 §5.3 精简版，owner 不看控制台）。
+
+1. **浮层自检区**（约 6 行）：
+   - 状态机：待清洗 / 已触发 / 已改写 / 失败。
+   - 事件源 + 已挂事件（如「已挂 4 个：…」/「未挂上事件（等通道选型）」）。
+   - generateRaw 来源：TavernHelper 成员 / 全局函数（回落）/ 未找到 / (待首次清洗)。
+   - 事件触发次数（每事件一行）。
+   - 最近一次事件收到（payload 摘要）。
+2. **楼层式对照条目**：默认显示**原话**，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断；挂载楼层 → 聊天区 → body 三级。
+3. **已删除项**（docs/09 §5.2）：恒 true 的「助手：有/无」；不进 UI 的 50 条探针日志；「事件注册结果」不再污染「最近一次事件收到」行。

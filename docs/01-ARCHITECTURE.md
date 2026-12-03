@@ -5,6 +5,10 @@
 
 ## 2. 端到端单轮执行管线（Pipeline）
 
+> 更新（2026-12-05，Linger 裁定 + docs/08/09）：实际链路已改为「**发送 → 拦截 → 清洗 → 掷骰 → 改写 → 主模型**」；
+> 事件通道（A/B）等 owner 拍板后按选型接线（A：助手脚本 iframe 全局 eventOn；B：扩展 + `getContext().eventSource`）。
+> 改写点 = `generate_after_data` / `chat_completion_prompt_ready` 二选一；`message_sent` 仅记录发送意图（时序不可靠，不改写）。
+
 每当用户在酒馆前端发送消息时，引擎按严格顺序执行以下生命周期钩子：
 
 ```text
@@ -48,3 +52,39 @@
    │    - 扫描【新玩法里程碑】（如成功开店），向用户展示确认弹窗，确认后懒加载对应玩法插件
    │    - 刷新当前楼层的 HTML 状态栏 UI
    │    - 异步调用轻量模型将本轮故事按 Wiki 规范清洗并写入 IndexedDB 记忆库
+
+## 2.5 实际链路（发送 → 拦截 → 清洗 → 掷骰 → 改写 → 主模型）
+
+> 本小节描述当前 MVP 真正执行的链路（docs/08/09 实证 + Linger 裁定）。
+
+```text
+[用户在酒馆发送消息]
+   │
+   ▼ ① 事件注册（通道选型待定）
+   ├─► 方式 A（助手脚本 iframe）：全局 eventOn（完全符合 AGENTS.md §2.5）
+   └─► 方式 B（ST 扩展主窗口）：SillyTavern.getContext().eventSource（需 ADR 豁免，龙血玄黄同款）
+   │
+   ▼ ② message_sent —— 仅记录发送意图（不改写）
+   ├─► 此时提示词未组装，改 chat 时序不可靠；getChatMessages(-1) 可能拿到上一条
+   │
+   ▼ ③ 改写点（二选一，候选优先 generate_after_data）
+   ├─► generate_after_data（generate_data.prompt: SendingMessage[]，可改）
+   └─► chat_completion_prompt_ready（event_data.chat: SendingMessage[]，可改）
+   ├─► 找最后一条用户消息 → 清洗（独立会话）→ 掷骰 → 原地改写其 content
+   │
+   ▼ ④ 独立清洗子会话（TavernHelper.generateRaw，静默）
+   ├─► user_input + ordered_prompts[system 清洗说明 + 用户输入]、should_silence、无历史
+   ├─► 输出 JSON → 容错提取 → Zod（CleansedJudgmentFromLlm）→ 注入 difficulty → CleansedJudgment
+   ├─► 直接 rollD20(request)（清洗结果直接进 D20，owner 拍板）
+   ├─► composeCleansedUserInput（清洗文本 + 已定裁决 + 掷骰结果）写回
+   ├─► 8s 超时 / 非 JSON / Zod 不过 → **一律放行原输入**（绝不阻塞主模型）
+   │
+   ▼ ⑤ 主模型生成
+   └─► 楼层式对照 UI：默认显示原话，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断
+```
+
+关键事实（docs/08/09 实证，勿再凭推断）：
+- `TavernHelper.generateRaw` 是**真实成员**（`@types/function/index.d.ts` readonly generateRaw）；扩展主窗口**没有**全局 `generateRaw`。清洗子会话走对象成员，取不到再回落全局（`resolveGenerateRaw`，来源写进自检区）。
+- `eventOn` **只存在于助手脚本 iframe**（`src/iframe/predefine.js` 注入）；扩展主窗口无全局 `eventOn` → 之前注册全失败、自检全灰（docs/08 结论一）。
+- `message_sent` **不能当改写点**（提示词未组装，时序不可靠）；只做「记录发送意图」。
+- 失败一律放行原输入（8s 超时 / 非 JSON / Zod 不过），绝不阻塞主模型。

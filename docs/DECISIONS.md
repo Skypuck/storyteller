@@ -154,3 +154,16 @@
   - **读消息**：`getChatMessages(-1)` / `getLastMessageId`（TavernHelper，MESSAGE_SENT 时拿刚发文本）。
   - 不采用龙血玄黄的 `SillyTavern.getContext().eventSource.on`（原生酒馆，违 §2.5）。
 - **原因**：狐神抚是「在真实酒馆里跑通」的同类实现，它的取法（全局 eventOn + 全局 generateRaw + getChatMessages）就是「能直接用的助手 API」；照它走最不容易错。
+
+---
+
+## ADR-017：事件职责分工 + 清洗子会话 generateRaw 取值（Linger 裁定，2026-12-05）
+
+- **背景**：ADR-015/016 基于 docs/07 §十/§十一 误把 `eventOn`/`generateRaw` 当成「父窗口/window 全局函数」。Investigator 取证（docs/08）纠正：`eventOn` **只在助手脚本 iframe 里存在**（`src/iframe/predefine.js` 注入），扩展主窗口无全局 `eventOn`；`generateRaw` 则是 **TavernHelper 真实成员**（`@types/function/index.d.ts` `readonly generateRaw: typeof generateRaw`），主窗口无全局 `generateRaw`。
+- **决定**：
+  - 清洗子会话走 **`TavernHelper.generateRaw`**（对象成员，两种形态都有）；`resolveGenerateRaw` 取值顺序「**先对象成员 → 再全局回落**」，来源写进自检区显示。
+  - 事件职责：`message_sent` **仅记录发送意图**（提示词未组装、时序不可靠；`getChatMessages(-1)` 可能拿到上一条）；改写点 = `generate_after_data` / `chat_completion_prompt_ready` **二选一**（候选优先 `generate_after_data`）；`GENERATION_AFTER_COMMANDS` 仅观测。
+  - 事件注册通道 A/B（助手脚本 iframe eventOn vs 扩展 `getContext().eventSource`）**等 owner 拍板**，拍板前不实现、不接线。
+  - 自检区精简（docs/09 §5.3）：删恒 true「助手：有/无」；探针日志不进 UI；「事件注册」并入事件源行。
+- **原因**：facts 以 docs/08 取证为准（勿凭推断）；事件职责让改写点选在宿主真正组装好消息数组的时刻；generateRaw 用成员优先保证两种形态都可用。
+

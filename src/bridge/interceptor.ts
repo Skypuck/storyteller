@@ -160,7 +160,9 @@ export function installPromptInterceptors(
     }
   };
 
-  // ① MESSAGE_SENT：用户点发送、消息创建后触发（最前端拦截）
+  // ① MESSAGE_SENT：用户点发送、消息创建后触发 —— **仅记录发送意图**。
+  //   依据 docs/08 + Linger 裁定：此时提示词还没组装，改 chat 数组后 ST 会重新组装，时序不可靠；
+  //   且 getChatMessages(-1) 拿到的可能是上一条。改写一律交给 ②③（拿到消息数组原地改）。
   attach(EVENTS.MESSAGE_SENT, (...args) => {
     const id = typeof args[0] === 'number' ? (args[0] as number) : null;
     // 消息已入数组，从宿主读最后一条用户消息文本
@@ -195,14 +197,15 @@ export function installPromptInterceptors(
     }
   });
 
-  // ② 聊天补全提示词就绪（可改消息数组）
+  // ② 聊天补全提示词就绪 —— **改写点候选 A：可改消息数组**（event_data.chat: SendingMessage[]）。
   attach(EVENTS.CHAT_COMPLETION_PROMPT_READY, (payload) => {
     const data = payload as { chat?: unknown; dryRun?: boolean } | null;
     if (!data || data.dryRun) return;
     void cleanseMessageArray(data.chat, EVENTS.CHAT_COMPLETION_PROMPT_READY);
   });
 
-  // ③ 数据组装后（生成前，含 prompt 数组）
+  // ③ 数据组装后 —— **改写点候选 B：生成前含 prompt 数组**（generate_data.prompt: SendingMessage[]）。
+  //   改写点 = ② / ③ 二选一（Linger 裁定；③ 候选优先，宿主更接近实际送入 LLM 的数组）。
   attach(EVENTS.GENERATE_AFTER_DATA, (payload) => {
     const data = payload as { prompt?: unknown; dry_run?: boolean } | null;
     if (!data || data.dry_run) return;

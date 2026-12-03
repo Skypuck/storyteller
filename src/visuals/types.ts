@@ -41,16 +41,20 @@ export const PanelStateSchema = z.object({
 });
 export type PanelState = z.infer<typeof PanelStateSchema>;
 
-/** 自检面板数据（肉眼诊断，owner 不看控制台）。 */
+/** 自检面板数据（肉眼诊断，owner 不看控制台；docs/09 §5.3 精简版）。 */
 export interface SelfCheckState {
-  /** 助手是否可用。 */
+  /** 助手是否可用（恒 true，保留字段以兼容既有引用）。 */
   tavernHelper: boolean;
+  /** 事件源 + 已挂事件（如「已挂 4 个：…」或「未挂上事件…」）。 */
+  eventSource: string;
   /** 已注册事件 + 触发次数。 */
   events: Array<{ event: string; count: number }>;
   /** 最近一次事件 payload 摘要。 */
   lastPayload: string;
   /** 状态机：待清洗 / 已触发 / 已改写 / 失败。 */
   stateMachine: string;
+  /** 清洗子会话 generateRaw 来源（TavernHelper 成员 / 全局 / 缺失）。 */
+  generateRawSource?: 'tavernHelper' | 'global' | 'missing';
 }
 
 /** 浮层状态：可见性 / 进行中状态 / 条目列表 / 难度配置 / 注入状态 / 自检。 */

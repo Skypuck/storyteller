@@ -158,9 +158,10 @@ export function startStorytellerBridge(
     renderSettings();
   };
 
-  // —— 自检状态（肉眼诊断，owner 不看控制台）——
+  // —— 自检状态（肉眼诊断，owner 不看控制台；docs/09 §5.3 精简版）——
   let selfCheck: SelfCheckState = {
     tavernHelper: true,
+    eventSource: '（尚未注册）',
     events: [],
     lastPayload: '',
     stateMachine: '待清洗',
@@ -177,11 +178,9 @@ export function startStorytellerBridge(
   const setStateMachine = (s: string): void => {
     selfCheck = { ...selfCheck, stateMachine: s };
   };
-  // 事件注册结果（加载时显示：成功 / 失败）
-  let eventRegSummary = '（尚未安装拦截）';
-  const setEventRegSummary = (s: string): void => {
-    eventRegSummary = s;
-    selfCheck = { ...selfCheck, lastPayload: `${selfCheck.lastPayload || ''}\n事件注册：${s}`.trim() };
+  // 事件源 + 已挂事件（独立成行，不污染「最近一次事件收到」）
+  const setEventSource = (s: string): void => {
+    selfCheck = { ...selfCheck, eventSource: s };
   };
 
   // —— 浮层（状态点 + 难度设置 + 自检）——
@@ -255,6 +254,8 @@ export function startStorytellerBridge(
       });
       lastCleansedInput = outcome.writeBackText;
       setStateMachine('已改写');
+      // generateRaw 来源写进自检（TavernHelper 成员 / 全局 / 缺失）
+      selfCheck = { ...selfCheck, generateRawSource: outcome.generateRawSource };
       cleanseStatus = {
         ok: true,
         chars: outcome.writeBackText.length,
@@ -318,12 +319,12 @@ export function startStorytellerBridge(
     },
   );
 
-  // 事件注册结果写进自检区（区分「注册失败」与「注册成功但不触发」）。
+  // 事件源写进自检区（docs/09 §5.3：并入第一行；区分「注册失败」与「注册成功但不触发」）。
   const attached = intercept.attachedEvents();
   if (attached.length === 0) {
-    setEventRegSummary('失败（无全局 eventOn / 事件名不识别）');
+    setEventSource('未挂上事件（等通道选型：扩展主窗口无 eventOn）');
   } else {
-    setEventRegSummary(`成功（${attached.join(', ')}）`);
+    setEventSource(`已挂 ${attached.length} 个事件：${attached.join(', ')}`);
   }
   renderOverlayNow('idle', null, '待机，发送消息开始清洗');
 

@@ -118,14 +118,23 @@ export function renderOverlay(
       ? '清洗: 未生效，已直通原输入'
       : '清洗: 待清洗';
 
-  // 自检区（肉眼诊断，owner 不看控制台）。
+  // 自检区（肉眼诊断，owner 不看控制台；按 docs/09 §5.3 精简：删恒 true 的「助手：有/无」）。
+  const sourceLabel =
+    selfCheck?.generateRawSource === 'tavernHelper'
+      ? 'TavernHelper 成员'
+      : selfCheck?.generateRawSource === 'global'
+        ? '全局函数（回落）'
+        : selfCheck?.generateRawSource === 'missing'
+          ? '未找到'
+          : '(待首次清洗)';
   const selfCheckHtml = selfCheck
     ? `
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid #3a4152">
         <div style="font-weight:600;margin-bottom:4px">自检</div>
         <div style="font-size:12px;color:#cfd6e6;line-height:1.6">
-          <div>助手：${selfCheck.tavernHelper ? '<span style="color:#7bd88f">有</span>' : '<span style="color:#ff7b72">无</span>'}</div>
           <div>状态：${escapeHtml(selfCheck.stateMachine)}</div>
+          <div>事件源：${escapeHtml(selfCheck.eventSource)}</div>
+          <div>generateRaw 来源：${escapeHtml(sourceLabel)}</div>
           <div style="margin-top:4px">事件触发次数：</div>
           ${selfCheck.events.length === 0 ? '<div style="color:#ff7b72">（还没有注册到事件）</div>' : selfCheck.events.map((e) => `<div>· ${escapeHtml(e.event)}：${e.count} 次</div>`).join('')}
           <div style="margin-top:4px">最近一次事件收到：</div>

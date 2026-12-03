@@ -11,6 +11,7 @@ import {
   composeCleansedUserInput,
 } from '../prompts/cleanse';
 import { TavernHelperLike } from './tavern';
+import { getGlobalFn } from './events';
 
 /**
  * ============================================================================
@@ -65,6 +66,8 @@ export interface CleanseOutcome {
   diceResult: ReturnType<typeof rollD20>;
   /** 写回主模型的最终文本（清洗文本 + 已定裁决）。 */
   writeBackText: string;
+  /** generateRaw 取自哪（TavernHelper 成员 / 全局 / 缺失），供自检区显示。 */
+  generateRawSource: GenerateRawSource;
 }
 
 const DIFFICULTY_LABELS: Record<DifficultyLevel, string> = { 0: '休闲', 1: '标准', 2: '铁人' };
@@ -105,6 +108,23 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
   }
 }
 
+/** 清洗子会话用的 generateRaw 来源（自检区显示）。 */
+export type GenerateRawSource = 'tavernHelper' | 'global' | 'missing';
+
+/** 取 generateRaw：优先 TavernHelper 对象成员（真实存在，两模式都有），取不到回落全局（iframe 模式）。 */
+export function resolveGenerateRaw(
+  th: TavernHelperWithGenerate,
+): { fn: ((c: GenerateRawConfigLike) => Promise<unknown>) | null; source: GenerateRawSource } {
+  if (typeof th.generateRaw === 'function') {
+    return { fn: th.generateRaw.bind(th), source: 'tavernHelper' };
+  }
+  const g = getGlobalFn('generateRaw') as ((c: GenerateRawConfigLike) => Promise<unknown>) | undefined;
+  if (typeof g === 'function') {
+    return { fn: g.bind(null), source: 'global' };
+  }
+  return { fn: null, source: 'missing' };
+}
+
 /**
  * 运行一次独立清洗会话。
  * 失败（无 generateRaw / 超时 / 非 JSON / Zod 不通过）一律抛错 → 调用方放行原输入。
@@ -114,12 +134,13 @@ export async function runCleansingSession(
   rawInput: string,
   options: CleanseSessionOptions,
 ): Promise<CleanseOutcome> {
-  // Linger 裁定 + docs/08 最终版：TavernHelper.generateRaw 是真实成员；
-  // 不用 getGlobalFn('generateRaw')（扩展主窗口拿不到）。
-  if (typeof th.generateRaw !== 'function') {
-    throw new Error('酒馆助手未提供 generateRaw，无法运行独立清洗会话。');
+  // Linger 裁定 + docs/08 最终版：TavernHelper.generateRaw 是真实成员，优先对象成员；
+  // 方式 A（iframe）全局 generateRaw 可能也有，作回落。来源写进 outcome 供自检区显示。
+  const resolved = resolveGenerateRaw(th);
+  if (!resolved.fn) {
+    throw new Error('未找到 generateRaw（TavernHelper 成员与全局均无），无法运行独立清洗会话。');
   }
-  const callGenerate = th.generateRaw.bind(th) as (c: GenerateRawConfigLike) => Promise<unknown>;
+  const callGenerate = resolved.fn;
 
   const config: GenerateRawConfigLike = {
     user_input: buildCleanseUserPrompt(rawInput),
@@ -171,5 +192,5 @@ export async function runCleansingSession(
     critType: diceResult.critType,
   });
 
-  return { judgment, request, diceResult, writeBackText };
+  return { judgment, request, diceResult, writeBackText, generateRawSource: resolved.source };
 }

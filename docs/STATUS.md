@@ -8,7 +8,8 @@
 - **前提（owner 方向纠正）**：Storyteller 主依赖**酒馆助手（JS-Slash-Runner / TavernHelper）**，用户必须安装酒馆助手；不做原生酒馆兼容、不设降级分支（见 `docs/06-DIRECTION-TAVERN-HELPER-FIRST.md`）。
 - `npm run check`（tsc --noEmit + vitest run）全绿：**73 个单元测试通过**。
 - `npm run build` 成功：双 bundle（根 `index.js` 约 91 KB）。
-- **事件与清洗子会话：按 Linger 裁定修正**（2026-12-05）：`TavernHelper.generateRaw` 是**真实成员**，清洗子会话**改回 `TavernHelper.generateRaw`**（此前误改 `getGlobalFn('generateRaw')`，扩展主窗口拿不到会恒失败）；事件注册通道 A/B 二选一**等 owner 拍板**，暂不改（docs/08、09）。
+- **事件与清洗子会话：按 Linger 裁定修正**（2026-12-05）：`TavernHelper.generateRaw` 是**真实成员**，清洗子会话**改回 `TavernHelper.generateRaw`**（此前误改 `getGlobalFn('generateRaw')`，扩展主窗口拿不到会恒失败）；取值顺序**先对象成员 → 再全局回落**，来源写进自检区（docs/08、09、ADR-017）。事件注册通道 A/B 二选一**等 owner 拍板**，暂不改。
+- **P1（2026-12-05，Linger 放行）已完成**：docs/01 补「发送→拦截→清洗→掷骰→改写→主模型」管线；docs/02 补事件系统/拦截器契约与可视化诊断模块；DECISIONS 加 ADR-017（事件职责分工 + generateRaw 取值）；自检精简到约 6 行（删恒 true「助手有/无」、探针日志不进 UI、事件注册并入事件源行）；改写点注释（generate_after_data / chat_completion_prompt_ready 二选一，message_sent 仅记录）。
 
 ## 已完成模块
 | 模块 | 位置 | 说明 |
@@ -34,7 +35,7 @@
 | **浮窗可拖可关** | `src/visuals/drag.ts`、`overlay.ts`、`settings-window.ts` | 标题栏拖拽移动 + ✕ 关闭（悬浮窗与设置窗均支持） |
 | **事件拦截（挂载点修正）** | `src/bridge/interceptor.ts` + spec（10 例） | 挂 `tavern_events` 的 `chat_completion_prompt_ready` / `generate_after_data`（真正主发送链路），改消息数组最后一条用户消息；dryRun 不改；幂等防二次；失败放行；探针记录哪些事件真触发 |
 | **楼层式对照层** | `src/visuals/floor-entry.ts` | 聊天流插入「像楼层的条目」：默认显示原话，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断；挂楼层 → 聊天区 → body 三级 |
-| **肉眼自检面板** | `src/visuals/overlay.ts` + `src/bridge/main.ts` | 浮窗显示：助手有/无、已注册事件 + 每事件触发次数、最近一次 payload 摘要、状态机（待清洗/已触发/已改写/失败）；**事件注册结果（成功/失败）**；发一句话即可区分 A/B/C/D 四类问题 |
+| **肉眼自检面板** | `src/visuals/overlay.ts` + `src/bridge/main.ts` | 浮窗显示：状态机（待清洗/已触发/已改写/失败）、事件源 + 已挂事件、generateRaw 来源、每事件触发次数、最近一次 payload 摘要（docs/09 §5.3 精简版） |
 | **全局事件注册（关键修复）** | `src/bridge/events.ts` + `interceptor.ts` | **eventOn 只在助手脚本 iframe 里存在，扩展主窗口没有**（docs/08 实证）；当前 `getGlobalFn('eventOn')` 在扩展模式恒 undefined → 注册失败（待 owner 拍板 A/B 通道后修正） |
 | **清洗子会话（已修正）** | `src/bridge/cleanse-session.ts` | **`TavernHelper.generateRaw` 真实存在**，清洗走它（此前误改全局函数已改回，Linger 裁定）；失败放行原输入 |
 
@@ -54,9 +55,10 @@
 - **节奏控制器 / 叙事者 / 记忆 Wiki**：契约已预留（`PacingCheckInput` 等），MVP 未实现，属后续里程碑。
 - **git 提交（长期规则：该项目所有 push 由 Storyteller Dev 执行）**：0a9dd84（扩展安装通道，含此前未推的 56d2a06）已 push 到 origin/main，本地与远端同步；`reference/` 预设默认不纳入提交。
 - **TavernHelper 主路径重构（已 push，待酒馆实测）**：owner 方向纠正后，删除原生 host.ts 探测/降级；面板经 `retrieveDisplayedMessage` 真挂楼层；注入经 `injectPrompts` 真递裁决；浮层状态点 + 注入行肉眼可见。
-- **独立会话清洗（本次核心，已 push，待酒馆实测）**：详见 `docs/07-INVESTIGATION-INDEPENDENT-SESSION.md`。之前清洗不跑的真因是「事后旁观」而非「生成前拦截」；现改为包装 `TavernHelper.generateRaw`：发送 → 独立会话（generateRaw 静默）清洗 → 结构化判定 Zod → **直接 rollD20** → 掷骰结果+清洗文本**写回 user_input** → 主模型生成。失败/超时（8s）一律放行原输入。
-  - **待实测确认**：① 酒馆原生发送是否确实经过 `TavernHelper.generateRaw`（若不经过，需改包 `GENERATION_AFTER_COMMANDS` + eventSource.emit 中止重生成）；② `ordered_prompts` 在当前助手版本是否被接受。
+- **独立会话清洗（本次核心，已 push，待酒馆实测）**：详见 `docs/07-INVESTIGATION-INDEPENDENT-SESSION.md`。发送 → 独立会话（**`TavernHelper.generateRaw`** 静默，成员优先）清洗 → 结构化判定 Zod → **直接 rollD20** → 掷骰结果+清洗文本**写回 user_input** → 主模型生成。失败/超时（8s）一律放行原输入。
+  - **待实测确认**：① 改写点二选一（generate_after_data / chat_completion_prompt_ready）在当前宿主是否真采用改写后的数组；② `ordered_prompts` 在当前助手版本是否被接受。
 
 ## 下一步计划
-1. 待 owner 酒馆实测（独立会话清洗）：发送消息 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 主模型回复体现裁决；若变红则说明已直通原输入（未阻塞）。面板应挂该楼层并标「已挂楼层 #n」，浮层/设置窗可拖动可关闭。
-2. 里程碑 2：节奏控制器/叙事者、结构化状态改写（on_user_input / on_state_validate 钩子）、记忆 Wiki。
+1. **等 owner 拍板事件通道 A/B**（A：助手脚本 iframe 全局 eventOn，完全合规；B：扩展 + `getContext().eventSource`，需 ADR 豁免）。拍板后按选型接线（channel-iframe / channel-eventsource 骨架已备好，未接线）+ 按 docs/08「仍未核实」确认宿主采用 + 更新 docs/09 §2.5 冲突条目终稿。
+2. 待 owner 酒馆实测（独立会话清洗）：发送消息 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 主模型回复体现裁决；若变红则说明已直通原输入（未阻塞）。面板应挂该楼层并标「已挂楼层 #n」。
+3. 里程碑 2：节奏控制器/叙事者、结构化状态改写（on_user_input / on_state_validate 钩子）、记忆 Wiki、事件系统收成插件（docs/09 §三.5）。

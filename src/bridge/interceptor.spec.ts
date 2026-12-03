@@ -7,35 +7,47 @@ import {
   InterceptOutcome,
 } from './interceptor';
 import { getGlobalFn, registerEvent } from './events';
+import type { EventChannel, EventHandler } from './channel-types';
 
 /**
- * 事件拦截器单元测试 — 全局 eventOn 注册 / 改写 / 幂等 / 探针 / 失败放行。
- * 注意：在 Node 测试环境没有真实全局 eventOn，我们用 vi.stubGlobal 模拟
- * （window 上的全局函数，狐神抚 getFn 的兜底）。
+ * 事件拦截器单元测试 — 通道 B（eventSource）+ 时序乙（await 清洗）。
+ * 模拟一个「async emit、逐条 await 监听器」的 eventSource（Investigator 实证：
+ * ST public/lib/eventemitter.js 的 emit 是 async，`await listeners[i].apply(...)`）。
  */
 
-/** 模拟全局 eventOn + 手动 emit。 */
-function stubGlobalEventSystem() {
-  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
-  const eventOn = (event: string, cb: (...args: unknown[]) => void) => {
-    const arr = listeners.get(event) ?? [];
-    arr.push(cb);
-    listeners.set(event, arr);
-    return { stop: () => listeners.delete(event) };
+/** 模拟 EventChannel：注册 + async emit（逐条 await 监听器返回值）。 */
+function stubChannel(): TestChannel {
+  const listeners = new Map<string, Array<EventHandler>>();
+  const channel: EventChannel = {
+    kind: 'st-eventSource',
+    isAvailable: () => true,
+    describe: () => '测试 stub eventSource',
+    on(eventName: string, handler: EventHandler): boolean {
+      const arr = listeners.get(eventName) ?? [];
+      arr.push(handler);
+      listeners.set(eventName, arr);
+      return true;
+    },
+    remove(eventName: string, handler: EventHandler): boolean {
+      const arr = listeners.get(eventName) ?? [];
+      const idx = arr.indexOf(handler);
+      if (idx < 0) return false;
+      arr.splice(idx, 1);
+      return true;
+    },
+    dispose: () => listeners.clear(),
   };
-  vi.stubGlobal('eventOn', eventOn);
-  vi.stubGlobal('tavern_events', {
-    MESSAGE_SENT: 'message_sent',
-    CHAT_COMPLETION_PROMPT_READY: 'chat_completion_prompt_ready',
-    GENERATE_AFTER_DATA: 'generate_after_data',
-    GENERATION_AFTER_COMMANDS: 'GENERATION_AFTER_COMMANDS',
-    USER_MESSAGE_RENDERED: 'user_message_rendered',
-  });
-  const emit = (event: string, ...args: unknown[]): void => {
-    for (const l of listeners.get(event) ?? []) l(...args);
+  return {
+    ...channel,
+    // 测试辅助：emit（async，逐条 await）
+    emit: async (event: string, ...args: unknown[]): Promise<void> => {
+      for (const l of listeners.get(event) ?? []) await l(...args);
+    },
   };
-  return { emit };
 }
+
+// EventChannel 类型没有 emit，测试用扩展
+type TestChannel = EventChannel & { emit: (event: string, ...args: unknown[]) => Promise<void> };
 
 const thMock = { getChatMessages: () => [{ message: '我尝试撬门', role: 'user' }] };
 
@@ -70,94 +82,102 @@ describe('findLastUserIndex / shouldSkipCleanse', () => {
   });
 });
 
-describe('getGlobalFn / registerEvent — 全局事件系统', () => {
-  it('从 window 取到全局 eventOn', () => {
+describe('getGlobalFn / registerEvent — 保留兼容探测', () => {
+  it('从 window 取到全局 eventOn（助手 iframe 形态仍可用）', () => {
     const fn = () => undefined;
     vi.stubGlobal('eventOn', fn);
     expect(getGlobalFn('eventOn')).toBe(fn);
+    vi.unstubAllGlobals();
   });
 
-  it('registerEvent 注册成功返回 stop，事件可被 emit', () => {
-    const { emit } = stubGlobalEventSystem();
-    const cb = vi.fn();
-    const ret = registerEvent('message_sent', cb);
-    expect(ret).not.toBeNull();
-    emit('message_sent', 7);
-    expect(cb).toHaveBeenCalledWith(7);
-    ret?.stop();
-  });
-
-  it('无全局 eventOn 时 registerEvent 返回 null', () => {
+  it('无全局 eventOn 时 registerEvent 返回 null（扩展主窗口事实）', () => {
     vi.stubGlobal('eventOn', undefined);
     expect(registerEvent('message_sent', () => undefined)).toBeNull();
+    vi.unstubAllGlobals();
   });
 });
 
-describe('installPromptInterceptors — 挂载与改写（走全局 eventOn）', () => {
-  it('挂上核心事件（MESSAGE_SENT / CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA）', () => {
-    stubGlobalEventSystem();
-    const handle = installPromptInterceptors(thMock, okHandler('X'));
+describe('installPromptInterceptors — 通道 B（eventSource）挂载与改写', () => {
+  it('挂上核心事件（MESSAGE_SENT / CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA / GENERATION_AFTER_COMMANDS）', () => {
+    const channel = stubChannel();
+    const handle = installPromptInterceptors(channel, okHandler('X'));
     const attached = handle.attachedEvents();
     expect(attached).toContain('message_sent');
     expect(attached).toContain('chat_completion_prompt_ready');
     expect(attached).toContain('generate_after_data');
+    expect(attached).toContain('GENERATION_AFTER_COMMANDS');
   });
 
-  it('chat_completion_prompt_ready 改写最后一条用户消息', async () => {
-    const { emit } = stubGlobalEventSystem();
+  it('chat_completion_prompt_ready（首选改写点）改写最后一条用户消息，且 emit await 等到完成', async () => {
+    const channel = stubChannel() as TestChannel;
     const handler = okHandler('润色后');
-    installPromptInterceptors(thMock, handler);
+    installPromptInterceptors(channel, handler);
     const chat = [
       { role: 'system', content: 'sys' },
       { role: 'user', content: '原话' },
     ];
-    emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    await vi.waitFor(() => expect(chat[1].content).toBe('润色后'));
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(chat[1].content).toBe('润色后');
     expect(handler).toHaveBeenCalledWith('原话', 'chat_completion_prompt_ready');
   });
 
-  it('generate_after_data 同样可改写', async () => {
-    const { emit } = stubGlobalEventSystem();
-    installPromptInterceptors(thMock, okHandler('改过了'));
+  it('generate_after_data（备选改写点）同样可改写', async () => {
+    const channel = stubChannel() as TestChannel;
+    installPromptInterceptors(channel, okHandler('改过了'));
     const prompt = [{ role: 'user', content: '原文' }];
-    emit('generate_after_data', { prompt, dry_run: false });
-    await vi.waitFor(() => expect(prompt[0].content).toBe('改过了'));
+    await channel.emit('generate_after_data', { prompt, dry_run: false });
+    expect(prompt[0].content).toBe('改过了');
   });
 
   it('dryRun 的生成不改写（避免污染试算）', async () => {
-    const { emit } = stubGlobalEventSystem();
+    const channel = stubChannel() as TestChannel;
     const handler = okHandler('不该出现');
-    installPromptInterceptors(thMock, handler);
+    installPromptInterceptors(channel, handler);
     const chat = [{ role: 'user', content: '原话' }];
-    emit('chat_completion_prompt_ready', { chat, dryRun: true });
-    await new Promise((r) => setTimeout(r, 10));
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: true });
     expect(chat[0].content).toBe('原话');
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('MESSAGE_SENT 触发清洗（最前端拦截）', async () => {
-    const { emit } = stubGlobalEventSystem();
+  it('MESSAGE_SENT 仅记录发送意图，不触发清洗（不是改写点）', async () => {
+    const channel = stubChannel() as TestChannel;
     const handler = okHandler('润色');
-    const handle = installPromptInterceptors(thMock, handler);
-    emit('message_sent', 5);
-    await vi.waitFor(() => expect(handle.lastHitEvent()).toBe('message_sent'));
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith('我尝试撬门', 'message_sent'));
+    const handle = installPromptInterceptors(channel, handler);
+    await channel.emit('message_sent', 5);
+    expect(handle.lastHitEvent()).toBe('message_sent');
+    // 记录发送意图（读到 id），但不调用清洗 handler
+    expect(handler).not.toHaveBeenCalled();
   });
 
-  it('handler 失败 → 放行原输入（不改写）', async () => {
-    const { emit } = stubGlobalEventSystem();
+  it('监听器返回 promise 且被 emit await（时序乙）', async () => {
+    const channel = stubChannel() as TestChannel;
+    let resolved = false;
+    const slowHandler = vi.fn(async (): Promise<InterceptOutcome> => {
+      await new Promise((r) => setTimeout(r, 10));
+      resolved = true;
+      return { cleansed: true, rawInput: 'a', finalInput: 'b', sourceEvent: 'x' };
+    });
+    installPromptInterceptors(channel, slowHandler);
+    const chat = [{ role: 'user', content: '原' }];
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(resolved).toBe(true);
+    expect(chat[0].content).toBe('b');
+  });
+
+  it('handler 失败 → 放行原输入（resolve，不 reject 挂住发送链）', async () => {
+    const channel = stubChannel() as TestChannel;
     const failing = vi.fn(async (): Promise<InterceptOutcome> => {
       throw new Error('炸了');
     });
-    installPromptInterceptors(thMock, failing);
+    installPromptInterceptors(channel, failing);
     const chat = [{ role: 'user', content: '原话' }];
-    emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+    // emit 必须正常 resolve（监听器内部 catch 兜底，不 reject）
+    await expect(channel.emit('chat_completion_prompt_ready', { chat, dryRun: false })).resolves.toBeUndefined();
     expect(chat[0].content).toBe('原话');
   });
 
   it('处理返回 cleansed=false 时不改写', async () => {
-    const { emit } = stubGlobalEventSystem();
+    const channel = stubChannel() as TestChannel;
     const pass = vi.fn(
       async (raw: string): Promise<InterceptOutcome> => ({
         cleansed: false,
@@ -165,30 +185,35 @@ describe('installPromptInterceptors — 挂载与改写（走全局 eventOn）',
         finalInput: raw,
       }),
     );
-    installPromptInterceptors(thMock, pass);
+    installPromptInterceptors(channel, pass);
     const chat = [{ role: 'user', content: '原样' }];
-    emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    await vi.waitFor(() => expect(pass).toHaveBeenCalled());
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(chat[0].content).toBe('原样');
   });
 
+  it('消息数组异常也 resolve（放行原输入）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handle = installPromptInterceptors(channel, okHandler('Y'));
+    await expect(channel.emit('chat_completion_prompt_ready', { chat: 'not-an-array', dryRun: false })).resolves.toBeUndefined();
+    expect(handle.lastHitEvent()).toBe('chat_completion_prompt_ready');
+  });
+
   it('探针记录事件触发事实，且记录命中事件', async () => {
-    const { emit } = stubGlobalEventSystem();
-    const handle = installPromptInterceptors(thMock, okHandler('Y'));
-    emit('chat_completion_prompt_ready', { chat: [{ role: 'user', content: 'a' }], dryRun: false });
-    await vi.waitFor(() => expect(handle.lastHitEvent()).toBe('chat_completion_prompt_ready'));
+    const channel = stubChannel() as TestChannel;
+    const handle = installPromptInterceptors(channel, okHandler('Y'));
+    await channel.emit('chat_completion_prompt_ready', { chat: [{ role: 'user', content: 'a' }], dryRun: false });
+    expect(handle.lastHitEvent()).toBe('chat_completion_prompt_ready');
     expect(handle.probe().length).toBeGreaterThan(0);
     expect(handle.probe()[0].event).toBe('chat_completion_prompt_ready');
   });
 
   it('uninstall 后不再处理', async () => {
-    const { emit } = stubGlobalEventSystem();
+    const channel = stubChannel() as TestChannel;
     const handler = okHandler('Z');
-    const handle = installPromptInterceptors(thMock, handler);
+    const handle = installPromptInterceptors(channel, handler);
     handle.uninstall();
     const chat = [{ role: 'user', content: '原' }];
-    emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(typeof handle.uninstall).toBe('function');
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(chat[0].content).toBe('原');
   });
 });

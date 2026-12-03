@@ -21,7 +21,8 @@ import {
 import { TavernHelperLike, requireTavernHelper } from './tavern';
 import { CleanseError, runCleansingSession } from './cleanse-session';
 import { installPromptInterceptors, PromptInterceptHandle } from './interceptor';
-import { registerEvent, EVENTS } from './events';
+import { EVENTS } from './events';
+import { createEventSourceChannel } from './channel-eventsource';
 
 /**
  * ============================================================================
@@ -308,9 +309,10 @@ export function startStorytellerBridge(
     }
   };
 
-  // —— 安装事件拦截（真正的主发送链路）——
+  // —— 安装事件拦截（通道 B：eventSource，owner 拍板；时序乙：await 清洗）——
+  const channel = createEventSourceChannel();
   intercept = installPromptInterceptors(
-    th,
+    channel,
     cleanseHandler,
     (m) => console.debug(m),
     (rec) => {
@@ -326,9 +328,9 @@ export function startStorytellerBridge(
   // 事件源写进自检区（docs/09 §5.3：并入第一行；区分「注册失败」与「注册成功但不触发」）。
   const attached = intercept.attachedEvents();
   if (attached.length === 0) {
-    setEventSource('未挂上事件（等通道选型：扩展主窗口无 eventOn）');
+    setEventSource(`未挂上事件（${channel.describe()} 不可用）`);
   } else {
-    setEventSource(`已挂 ${attached.length} 个事件：${attached.join(', ')}`);
+    setEventSource(`已挂 ${attached.length} 个事件（${channel.describe()}）：${attached.join(', ')}`);
   }
   renderOverlayNow('idle', null, '待机，发送消息开始清洗');
 
@@ -348,8 +350,8 @@ export function startStorytellerBridge(
     `[Storyteller] v${STORYTELLER_VERSION} 已启动；事件注册: ${attached.join(', ') || '(无)'}`,
   );
 
-  // 楼层事件：楼层渲染后把最近一次条目改挂到该楼层（更像一条楼层）。
-  const floorStop = registerEvent(EVENTS.USER_MESSAGE_RENDERED, (...args) => {
+  // 楼层事件：楼层渲染后把最近一次条目改挂到该楼层（更像一条楼层）。走同一通道 B。
+  const floorAttachOk = channel.on(EVENTS.USER_MESSAGE_RENDERED, (...args) => {
     const id = typeof args[0] === 'number' ? (args[0] as number) : null;
     if (id === null || !lastEntry) return;
     try {
@@ -358,10 +360,9 @@ export function startStorytellerBridge(
       console.debug('[Storyteller] 楼层面板改挂失败:', String(err));
     }
   });
-  if (!floorStop) console.warn('[Storyteller] 楼层事件 user_message_rendered 注册失败');
+  if (!floorAttachOk) console.warn('[Storyteller] 楼层事件 user_message_rendered 注册失败');
 
   window.addEventListener('pagehide', () => {
     intercept?.uninstall();
-    floorStop?.stop();
   }, { once: true });
 }

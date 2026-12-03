@@ -167,3 +167,14 @@
   - 自检区精简（docs/09 §5.3）：删恒 true「助手：有/无」；探针日志不进 UI；「事件注册」并入事件源行。
 - **原因**：facts 以 docs/08 取证为准（勿凭推断）；事件职责让改写点选在宿主真正组装好消息数组的时刻；generateRaw 用成员优先保证两种形态都可用。
 
+
+## ADR-018：eventSource 豁免 —— ST 扩展通道下用 SillyTavern 原生 eventSource 收发送事件（owner 拍板，2026-12-05）
+
+- **背景**：ADR-015/016/017 曾试图「只用酒馆助手 API 收发送事件」，但 Investigator 取证（docs/08）确认：扩展通道（ST 扩展安装，主窗口）下助手**没有**提供发送前拦截 API——`TavernHelper` 无 `eventOn`，全局 `eventOn` 只在助手脚本 iframe 里存在（`src/iframe/predefine.js` 注入），`generate`/`generateRaw`/`injectPrompts` 都不覆盖主聊天发送。唯一能收到发送事件的路是 `SillyTavern.getContext().eventSource`（原生酒馆事件源，龙血玄黄插件模式同款）。
+- **决定**（owner 拍板「乙 + 通道 B」原文）：
+  - **保留 ST 扩展安装通道（方式 B）**，不改为助手脚本形态。
+  - **事件通道 = `SillyTavern.getContext().eventSource.on(...)`**（主窗口唯一能收事件的通道）。
+  - 本条作为 AGENTS.md §2.5「不读、不尊重、不兼容原生酒馆实现」的**明示豁免**：**仅「收发送事件」这一项允许用原生 eventSource**，其余（楼层变量、注入、静默生文、UI 等）一律仍走酒馆助手 API。
+  - 挂载点：`GENERATE_AFTER_DATA`（改 `generate_data.prompt` 消息数组）或 `CHAT_COMPLETION_PROMPT_READY`（改 `eventData.chat`，**首选**——宿主 emit 后直接采用 `eventData.chat`，并带 `throwIfAborted` 兜底）；`MESSAGE_SENT` 仅记录发送意图；`GENERATION_AFTER_COMMANDS` 仅观测。
+  - 时序方案「乙」：在生成前事件里 **await 清洗**（监听器必须 `return` promise，让 emit 的 await 真正等到改写完成；当轮必生效，用户等几秒）；**保留 8s 硬超时**，超时/失败放行原输入。
+- **原因**：owner 拍板；这是扩展形态下唯一可行路径（证据见 docs/08 结论 + 事件时间窗章节）。此豁免必须写进 ADR，避免后续 Agent 误当「兼容原生」扩大化。

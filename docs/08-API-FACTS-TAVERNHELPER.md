@@ -26,7 +26,6 @@ Storyteller（酒馆扩展）在酒馆里「用户点发送 → 生成前」拦�
 ---
 
 ## 结论（先给答案）
-
 **事件一个都收不到的直接根因（已实证）：Storyteller 的扩展包（manifest.json 通道）运行在酒馆主窗口里，而酒馆助手提供的 `eventOn` 全局函数只在「助手创建的脚本 iframe」里存在。主窗口没有 `window.eventOn` 这个全局，`getGlobalFn('eventOn')` 返回 undefined → `registerEvent` 一律返回 null → 四个事件全部注册失败 → 当然 0 触发。**
 
 证据链（每一条都有文件+行号）：
@@ -174,6 +173,60 @@ typeof window.TavernHelper + ' | eventOn=' + typeof window.eventOn + ' | parent.
 4. 把输出的那一行字复制发我。
 - 输出里 `eventOn=undefined` + `parent.eventOn=undefined` → **主窗口扩展模式**（结论一成立，需走 eventSource 或改助手脚本）；
 - 输出里 `eventOn=function` → **其实运行在助手 iframe**（安装方式是方式 B/CDN 全局脚本），现象需要按另一条路解释（此时狐神抚的 eventOn 写法应该成立，需进一步查为何仍 0 触发）。
+
+---
+
+## 事件时间窗：`eventSource.emit` 是否 await 监听器（关键取证，决定甲/乙/丙取舍）
+
+**结论：会 await。ST 的 `EventEmitter.emit` 是 `async` 函数，内部逐条 `await listeners[i].apply(...)`；宿主调用点也是 `await eventSource.emit(...)`。因此「监听器里做 async 清洗（await generateRaw）」在时间窗上是可行的——宿主会等监听器 promise resolve 后才继续。**
+
+证据（SillyTavern v1.19.1，commit 82b64a45）：
+
+1. **`emit` 实现逐条 await 监听器**：`public/lib/eventemitter.js` ↓
+```js
+EventEmitter.prototype.emit = async function (event) {
+    ...
+    for (i = 0; i < length; i++) {
+        try {
+            await listeners[i].apply(this, args);   // ← 逐条 await
+        }
+        catch (err) { console.error(err); console.trace('Error in event listener'); }
+    }
+};
+```
+（注：`emitAndWait` 是**不 await** 的同步版，本项目的挂点不用它。）
+
+2. **`GENERATE_AFTER_DATA` 调用点 await + 之后才读 prompt 发请求**：`public/script.js` L5318 ↓
+```js
+await eventSource.emit(event_types.GENERATE_AFTER_DATA, generate_data, dryRun);
+
+if (dryRun) { return Promise.resolve(); }
+...
+async function finishGenerating() {
+    if (power_user.console_log_prompts) { console.log(generate_data.prompt); }
+    console.debug('rungenerate calling API');   // ← 监听器全部 resolve 后才走到这里
+```
+
+3. **`CHAT_COMPLETION_PROMPT_READY` 更干净：emit 后立即读回 chat**：`public/script.js` L4037 ↓
+```js
+if (Array.isArray(prompt)) {
+    const eventData = { chat: prompt, dryRun: false };
+    await eventSource.emit(event_types.CHAT_COMPLETION_PROMPT_READY, eventData);
+    prompt = eventData.chat;                  // ← 改 eventData.chat 即改发给模型的数组
+}
+eventAbortController.signal.throwIfAborted();  // ← 监听器内抛 AbortError 可中止本次生成
+```
+
+**可选改写点对比（均实测 await 监听器）**：
+
+| 挂点 | 回调入参 | 能否改写用户消息 | 备注 |
+|---|---|---|---|
+| `GENERATE_AFTER_DATA` | `(generate_data: {prompt: SendingMessage[]}, dryRun)` | ✅ 改 `generate_data.prompt` 里最后一条 user 的 `content` | 在 `finishGenerating` 之前；dryRun 时不发请求 |
+| `CHAT_COMPLETION_PROMPT_READY` | `(eventData: {chat: SendingMessage[], dryRun})` | ✅ 改 `eventData.chat[i].content` | **最干净**：emit 后宿主 `prompt = eventData.chat` 直接采用；后面还有 `throwIfAborted` 可中止 |
+| `MESSAGE_SENT` | `(messageId: number)` | ❌ 消息已入 chat，提示词未组装 | 只做「记录发送意图 / 读刚发的文本」 |
+| `GENERATION_AFTER_COMMANDS` | `(type, option, dryRun)` | ❌ 无消息数组 | 只能观测 / injectPrompts |
+
+**另一关键事实**：`emit`（async）与 `emitAndWait`（sync）行为不同；要 await 就必须用 `eventSource.emit`（ST 内部就是这么调的），但本项目注册的监听器**不需要**自己调 emit，只需在回调里 `return` 一个 promise。
 
 ---
 

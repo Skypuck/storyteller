@@ -46,20 +46,21 @@
 
 ## 模块 E：事件系统与提示词拦截器（Event System & Interceptor）
 
-> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定）。事件通道 A/B 等 owner 拍板后按选型接线。
+> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定 + **owner 拍板通道 B + 时序乙**）。
 
-1. **事件注册（二选一，未定）**：
-   - 方式 A（助手脚本 iframe）：全局 `eventOn`（`src/iframe/predefine.js` 注入；完全符合 AGENTS.md §2.5）。
-   - 方式 B（ST 扩展主窗口）：`SillyTavern.getContext().eventSource.on`（原生酒馆事件源，需 ADR 豁免；龙血玄黄插件模式同款）。
-   - `TavernHelper` 上**没有** `eventOn` 成员；扩展主窗口也**没有**全局 `eventOn`（docs/08 结论一）。
+1. **事件注册（已定：通道 B）**：
+   - `SillyTavern.getContext().eventSource.on(...)`（主窗口唯一能收事件的通道；**ADR-018 明示豁免** §2.5；龙血玄黄同款）。
+   - 全局 `eventOn` 仅在助手脚本 iframe 存在（`src/iframe/predefine.js` 注入）；扩展主窗口没有 → 不用。
 2. **事件职责（Linger 裁定）**：
    - `message_sent` —— **仅记录发送意图**（提示词未组装、时序不可靠；`getChatMessages(-1)` 可能拿到上一条）。
-   - `generate_after_data` / `chat_completion_prompt_ready` —— **改写点二选一**（`generate_data.prompt` / `event_data.chat`：`SendingMessage[]`，可原地改）。
+   - `chat_completion_prompt_ready` —— **首选改写点**（宿主 emit 后直接采用 `eventData.chat`）。
+   - `generate_after_data` —— **备选改写点**（`generate_data.prompt` 数组，更接近实际送入 LLM）。
    - `GENERATION_AFTER_COMMANDS` —— 观测（quiet_prompt）。
 3. **消息数组改写契约**：
    - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
    - 清洗后**原地改写其 `content`**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
-   - 失败（超时/非 JSON/Zod 不过）**一律放行原输入**。
+   - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
+   - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则 ST `await emit(...)` 永久挂起）；8s 硬超时，超时/失败 resolve 回原输入。
 4. **清洗子会话**：`TavernHelper.generateRaw`（**真实成员**，docs/08 最终版）→ `resolveGenerateRaw` 先对象成员、后全局（iframe 回落）；静默、无历史、ordered_prompts；来源写进自检区。
 5. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
 

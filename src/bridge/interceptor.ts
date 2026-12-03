@@ -2,18 +2,25 @@
  * ============================================================================
  * 生成前提示词拦截器 — src/bridge/interceptor.ts
  * ----------------------------------------------------------------------------
- * 教训（docs/07 §十）：TavernHelper.eventOn 不存在；事件 API 是父窗口/window 的
- * **全局函数** eventOn（狐神抚预设实证：getFn(e) => D?.[e] || window?.[e]）。
- * 修正：一律经 src/bridge/events.ts 的 registerEvent 挂载（取全局 eventOn + tavern_events）。
- * 挂点（按 owner「点发送那一刻就能收到」要求，最前端优先）：
- *   - MESSAGE_SENT：用户点发送、消息创建后触发（最前端，先拦截）
- *   - CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA：提示词组装后（可改消息数组）
- *   - GENERATION_AFTER_COMMANDS：生成前观测
- * 铁律：全程只走酒馆助手体系（AGENTS.md §2.5）；失败放行原输入，不阻塞主模型。
+ * **owner 2026-12-05 拍板：通道 B + 时序乙**（ADR-018）：
+ *   - 通道：`SillyTavern.getContext().eventSource.on(...)`（主窗口唯一能收事件的通道；
+ *     ADR-018 明示豁免 §2.5「不碰原生」，龙血玄黄同款；不再依赖全局 eventOn）。
+ *   - 挂载点（Linger/Reviewer 口径）：
+ *     · MESSAGE_SENT：**只记录发送意图**（提示词未组装、时序不可靠），不是改写点。
+ *     · CHAT_COMPLETION_PROMPT_READY：**首选改写点**（宿主 emit 后直接采用 eventData.chat）。
+ *     · GENERATE_AFTER_DATA：备选改写点（generate_data.prompt 数组）。
+ *     · GENERATION_AFTER_COMMANDS：仅观测。
+ *   - 时序（Investigator 实证 ST 1.19.1）：eventSource.emit 是 async、逐条 await 监听器
+ *     → **监听器必须 return promise**（不能 void），宿主才会等到改写完成。
+ *   - **硬约束：监听器/cleanseMessageArray 必须始终 resolve**（绝不 reject 撒手），
+ *     否则 `await emit(...)` 永久挂起，用户卡在「正在生成」。清洗 8s 硬超时兜底，
+ *     超时/失败一律 resolve 回原输入（放行，不阻塞主模型）。
+ * 铁律：除事件通道外一律走酒馆助手（AGENTS.md §2.5 + ADR-018 豁免）。
  * ============================================================================
  */
 
-import { registerEvent, EVENTS } from './events';
+import { EVENTS } from './events';
+import type { EventChannel } from './channel-types';
 
 /** 单条发送消息（SendingMessage 的最小子集）。 */
 export interface SendingMessageLike {
@@ -83,14 +90,14 @@ export function shouldSkipCleanse(text: string): boolean {
 }
 
 /**
- * 安装提示词拦截器（多事件冗余挂载 + 探针）。
- * @param th 酒馆助手（仅用于读取消息/楼层等能力；事件注册走全局 eventOn）
+ * 安装提示词拦截器（通道 B：eventSource，时序乙：await 清洗）。
+ * @param channel 事件通道（B = createEventSourceChannel()）
  * @param handler 清洗处理器
  * @param log 日志
  * @param onProbe 探针回调（UI 计数）
  */
 export function installPromptInterceptors(
-  th: { getChatMessages?: (range: unknown) => Array<{ message?: string; role?: string }> },
+  channel: EventChannel,
   handler: CleanseHandler,
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
@@ -105,114 +112,107 @@ export function installPromptInterceptors(
     const rec: ProbeRecord = { event, at: Date.now(), detail };
     records.push(rec);
     if (records.length > 50) records.shift();
+    lastHit = event;
     log(`[Storyteller][探针] ${event} 触发：${detail}`);
     onProbe?.(rec);
   };
 
-  const attach = (eventName: string, listener: (...args: unknown[]) => void): void => {
-    const ret = registerEvent(eventName, listener);
-    if (ret) {
+  const attach = (eventName: string, listener: (...args: unknown[]) => void | Promise<void>, options?: { preferLast?: boolean }): void => {
+    const ok = channel.on(eventName, listener, options);
+    if (ok) {
       stops.push(() => {
         try {
-          ret.stop();
+          channel.remove(eventName, listener);
         } catch {
           /* ignore */
         }
       });
       attached.push(eventName);
-      log(`[Storyteller] 已挂事件 ${eventName}`);
+      log(`[Storyteller] 已挂事件 ${eventName}（${channel.describe()}）`);
     } else {
-      log(`[Storyteller] 挂事件 ${eventName} 失败（无全局 eventOn）`);
+      log(`[Storyteller] 挂事件 ${eventName} 失败（${channel.describe()} 不可用）`);
     }
   };
 
-  /** 核心：改写消息数组里的最后一条用户消息。 */
+  /**
+   * 核心：改写消息数组里的最后一条用户消息。
+   * **必须始终 resolve**（绝不 reject）——ST 的 await emit() 会等监听器返回的 promise；
+   * 任何失败路径都记录后 resolve 回原输入，绝不挂住发送链（Reviewer 验收第 4 条）。
+   */
   const cleanseMessageArray = async (arr: unknown, eventName: string): Promise<void> => {
-    if (!Array.isArray(arr) || arr.length === 0) return;
-    const list = arr as SendingMessageLike[];
-    const idx = findLastUserIndex(list);
-    if (idx < 0) {
-      record(eventName, `消息数组 ${list.length} 条，未找到用户消息`);
-      return;
-    }
-    const raw = typeof list[idx].content === 'string' ? (list[idx].content as string) : '';
-    if (shouldSkipCleanse(raw)) return;
-    if (inFlight) {
-      log('[Storyteller] 已有清洗在进行，跳过本次（防递归）');
-      return;
-    }
-
-    inFlight = true;
     try {
-      record(eventName, `找到用户消息（${raw.length} 字）`);
-      lastHit = eventName;
-      const outcome = await handler(raw, eventName);
-      if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
-        list[idx].content = outcome.finalInput;
-        record(eventName, `已改写用户消息 → ${outcome.finalInput.length} 字`);
-      } else {
-        record(eventName, `未改写（${outcome.error ?? '直通原输入'}）`);
+      if (!Array.isArray(arr) || arr.length === 0) {
+        record(eventName, `消息数组不是数组或为空，跳过`);
+        return;
+      }
+      const list = arr as SendingMessageLike[];
+      const idx = findLastUserIndex(list);
+      if (idx < 0) {
+        record(eventName, `消息数组 ${list.length} 条，未找到用户消息`);
+        return;
+      }
+      const raw = typeof list[idx].content === 'string' ? (list[idx].content as string) : '';
+      if (shouldSkipCleanse(raw)) return;
+      if (inFlight) {
+        log('[Storyteller] 已有清洗在进行，跳过本次（防递归）');
+        return;
+      }
+
+      inFlight = true;
+      try {
+        record(eventName, `找到用户消息（${raw.length} 字）`);
+        const outcome = await handler(raw, eventName);
+        if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
+          list[idx].content = outcome.finalInput;
+          record(eventName, `已改写用户消息 → ${outcome.finalInput.length} 字`);
+        } else {
+          record(eventName, `未改写（${outcome.error ?? '直通原输入'}）`);
+        }
+      } catch (err) {
+        record(eventName, `处理异常，放行原输入：${String(err)}`);
+      } finally {
+        inFlight = false;
       }
     } catch (err) {
-      record(eventName, `处理异常，放行原输入：${String(err)}`);
-    } finally {
-      inFlight = false;
+      // 防御：连数组结构都异常时也 resolve（放行原输入）
+      record(eventName, `消息数组异常，放行原输入：${String(err)}`);
     }
   };
 
-  // ① MESSAGE_SENT：用户点发送、消息创建后触发 —— **仅记录发送意图**。
-  //   依据 docs/08 + Linger 裁定：此时提示词还没组装，改 chat 数组后 ST 会重新组装，时序不可靠；
-  //   且 getChatMessages(-1) 拿到的可能是上一条。改写一律交给 ②③（拿到消息数组原地改）。
+  // ① MESSAGE_SENT：用户点发送、消息创建后触发 —— **仅记录发送意图**（不改写）。
+  //   依据 docs/08 + Linger 裁定：此时提示词未组装、时序不可靠；getChatMessages(-1) 可能拿到上一条。
+  //   此监听器是同步的（不返回 promise），只做记录，不参与时序乙。
   attach(EVENTS.MESSAGE_SENT, (...args) => {
     const id = typeof args[0] === 'number' ? (args[0] as number) : null;
-    // 消息已入数组，从宿主读最后一条用户消息文本
-    let raw: string | null = null;
-    try {
-      const last = th.getChatMessages?.(-1);
-      if (Array.isArray(last) && last.length > 0) {
-        const msg = last[last.length - 1];
-        if (msg && typeof msg.message === 'string') raw = msg.message;
-      }
-    } catch {
-      /* ignore */
-    }
-    record(EVENTS.MESSAGE_SENT, raw ? `发送 id=${String(id)}，读到消息 ${raw.length} 字` : `发送 id=${String(id)}，未读到文本`);
-    if (raw && !shouldSkipCleanse(raw) && !inFlight) {
-      inFlight = true;
-      lastHit = EVENTS.MESSAGE_SENT;
-      void handler(raw, EVENTS.MESSAGE_SENT)
-        .then((outcome) => {
-          if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
-            // MESSAGE_SENT 时消息可能已入 chat 数组，尝试改写显示层（retrieveDisplayedMessage 之外）；
-            // 主要改写交给 ②③（拿到消息数组原地改），此处负责触发清洗与 UI。
-            record(EVENTS.MESSAGE_SENT, `清洗完成 → ${outcome.finalInput.length} 字`);
-          } else {
-            record(EVENTS.MESSAGE_SENT, `未改写（${outcome.error ?? '直通'}）`);
-          }
-        })
-        .catch((err) => record(EVENTS.MESSAGE_SENT, `异常 ${String(err)}`))
-        .finally(() => {
-          inFlight = false;
-        });
-    }
+    record(EVENTS.MESSAGE_SENT, `发送意图 id=${String(id ?? '(未知)')}`);
   });
 
-  // ② 聊天补全提示词就绪 —— **改写点候选 A：可改消息数组**（event_data.chat: SendingMessage[]）。
-  attach(EVENTS.CHAT_COMPLETION_PROMPT_READY, (payload) => {
-    const data = payload as { chat?: unknown; dryRun?: boolean } | null;
-    if (!data || data.dryRun) return;
-    void cleanseMessageArray(data.chat, EVENTS.CHAT_COMPLETION_PROMPT_READY);
-  });
+  // ② 聊天补全提示词就绪 —— **首选改写点**（宿主 emit 后直接采用 eventData.chat）。
+  //   返回 promise（await 清洗），宿主会等；8s 硬超时兜底，绝不挂住发送链。
+  attach(
+    EVENTS.CHAT_COMPLETION_PROMPT_READY,
+    (payload) => {
+      const data = payload as { chat?: unknown; dryRun?: boolean } | null;
+      if (!data || data.dryRun) return;
+      return cleanseMessageArray(data.chat, EVENTS.CHAT_COMPLETION_PROMPT_READY);
+    },
+    { preferLast: true },
+  );
 
-  // ③ 数据组装后 —— **改写点候选 B：生成前含 prompt 数组**（generate_data.prompt: SendingMessage[]）。
-  //   改写点 = ② / ③ 二选一（Linger 裁定；③ 候选优先，宿主更接近实际送入 LLM 的数组）。
-  attach(EVENTS.GENERATE_AFTER_DATA, (payload) => {
-    const data = payload as { prompt?: unknown; dry_run?: boolean } | null;
-    if (!data || data.dry_run) return;
-    void cleanseMessageArray(data.prompt, EVENTS.GENERATE_AFTER_DATA);
-  });
+  // ③ 数据组装后 —— 备选改写点（generate_data.prompt: SendingMessage[]）。
+  //   保留理由（docs 说明）：部分宿主/版本可能在 PROMPT_READY 后重新组装数组；
+  //   ③ 更接近实际送入 LLM 的数组。同样返回 promise + 硬超时。
+  attach(
+    EVENTS.GENERATE_AFTER_DATA,
+    (payload) => {
+      const data = payload as { prompt?: unknown; dry_run?: boolean } | null;
+      if (!data || data.dry_run) return;
+      return cleanseMessageArray(data.prompt, EVENTS.GENERATE_AFTER_DATA);
+    },
+    { preferLast: true },
+  );
 
-  // ④ 命令后生成前（观测）
+  // ④ 命令后生成前（观测；不返回 promise）
   attach(EVENTS.GENERATION_AFTER_COMMANDS, (payload) => {
     const option = payload as { quiet_prompt?: unknown } | null;
     const quiet = typeof option?.quiet_prompt === 'string' ? (option.quiet_prompt as string) : '';

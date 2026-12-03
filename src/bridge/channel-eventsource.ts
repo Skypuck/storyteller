@@ -1,23 +1,22 @@
 /**
  * ============================================================================
- * 【骨架·未接线】方式 B：ST 扩展身份的事件通道 — src/bridge/channel-eventsource.ts
+ * 事件通道 B：ST 扩展身份 — src/bridge/channel-eventsource.ts
  * ----------------------------------------------------------------------------
- * 状态：**骨架，未被任何模块引用，不参与构建**。等 owner 拍板选型后接线。
- * 依据：docs/08-API-FACTS-TAVERNHELPER.md（Investigator 取证）
- *   方式 B = 保留现在的 ST 扩展安装通道（manifest.json → 根 index.js），运行在主窗口。
- *   主窗口没有全局 eventOn，唯一能收发送事件的入口是
- *   `SillyTavern.getContext().eventSource`（龙血玄黄插件模式同款）。
- * 注意：这是**原生酒馆事件源**，与 AGENTS.md §2.5 存在事实冲突——
- *   owner 拍板走 B 时，必须在 ADR 里明示「事实妥协，非兼容原生」，不得悄悄使用。
- * 代价：需改 AGENTS.md/ADR 纪要；优点是安装形态不变、UI 挂载已验证可用。
+ * **owner 2026-12-05 拍板：通道 B（保留 ST 扩展安装通道 + 原生 eventSource）。**
+ * 依据（ADR-018 / docs/08 / docs/09）：
+ *   - ST 扩展跑在主窗口；主窗口**没有**全局 `eventOn`（助手只注入进脚本 iframe）。
+ *   - 主窗口唯一能收发送事件的通道是 `SillyTavern.getContext().eventSource`。
+ *   - 这是**原生酒馆实现**，与 AGENTS.md §2.5「不碰原生」冲突 →
+ *     owner 拍板作为**明示豁免**（ADR-018），龙血玄黄插件同款做法；除事件通道外一律走助手。
  *
- * 接线方式（拍板后）：
- *   main.ts：import { createEventSourceChannel } from './channel-eventsource'
- *   const channel = createEventSourceChannel();
+ * 时序事实（Investigator 实证，ST 1.19.1）：
+ *   public/lib/eventemitter.js：`emit` 是 async，逐条 `await listeners[i].apply(...)`
+ *   → **监听器返回 promise 会被等到**（时序方案「乙」：生成前 await 清洗）。
+ *   现有 8s 硬超时保证监听器必然 resolve，绝不冻结发送链。
  * ============================================================================
  */
 
-import type { EventChannel, EventHandler } from './channel-types';
+import type { EventChannel, EventHandler, OnOptions } from './channel-types';
 
 interface EventSourceLike {
   on?: (event: string, cb: (...a: unknown[]) => void) => void;
@@ -33,7 +32,7 @@ interface GetContextLike {
 }
 
 /** 取 SillyTavern.getContext()（主窗口才有；取不到返回 null）。 */
-function getSTContext(): GetContextLike | null {
+export function getSTContext(): GetContextLike | null {
   try {
     const g = globalThis as Record<string, unknown>;
     const st = g['SillyTavern'] as Record<string, unknown> | undefined;
@@ -45,32 +44,56 @@ function getSTContext(): GetContextLike | null {
   }
 }
 
+/** 取 eventSource（主窗口唯一事件通道）。 */
+function getEventSource(): EventSourceLike | null {
+  const es = getSTContext()?.eventSource;
+  return es && typeof es.on === 'function' ? es : null;
+}
+
 /**
  * ST 扩展环境的事件通道：走 getContext().eventSource。
- * 特征：eventSource.on 存在（主窗口）。
+ * 监听器返回 promise 时宿主 emit 会 await 它（时序乙）。
  */
 export function createEventSourceChannel(): EventChannel {
   const registered: Array<{ event: string; handler: EventHandler }> = [];
-
-  const getEventSource = (): EventSourceLike | null => {
-    const ctx = getSTContext();
-    const es = ctx?.eventSource;
-    return es && typeof es.on === 'function' ? es : null;
-  };
 
   return {
     kind: 'st-eventSource',
     isAvailable: () => getEventSource() !== null,
     describe: () => 'SillyTavern eventSource（ST 扩展模式）',
-    on(eventName: string, handler: EventHandler): boolean {
+    on(eventName: string, handler: EventHandler, options?: OnOptions): boolean {
       const es = getEventSource();
-      if (!es?.on) return false;
+      if (!es) return false;
+      // 包装：把返回值（可能是 promise）透传出去，宿主 emit 才会 await 到改写完成。
+      const wrapped = (...args: unknown[]): void | Promise<void> => handler(...args);
       try {
-        es.on(eventName, handler);
-        registered.push({ event: eventName, handler });
+        if (options?.preferLast && typeof es.makeLast === 'function') {
+          es.makeLast(eventName, wrapped);
+        } else if (typeof es.on === 'function') {
+          es.on(eventName, wrapped);
+        } else {
+          return false;
+        }
+        registered.push({ event: eventName, handler: wrapped });
         return true;
       } catch (err) {
         console.warn(`[Storyteller] eventSource 注册 ${eventName} 失败：`, String(err));
+        return false;
+      }
+    },
+    remove(eventName: string, handler: EventHandler): boolean {
+      const es = getEventSource();
+      if (!es) return false;
+      const idx = registered.findIndex((r) => r.event === eventName && r.handler === handler);
+      if (idx < 0) return false;
+      const { event, handler: h } = registered[idx];
+      try {
+        if (typeof es.removeListener === 'function') es.removeListener(event, h);
+        else if (typeof es.off === 'function') es.off(event, h);
+        else return false;
+        registered.splice(idx, 1);
+        return true;
+      } catch {
         return false;
       }
     },

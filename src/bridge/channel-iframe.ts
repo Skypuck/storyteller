@@ -23,6 +23,7 @@ import type { EventChannel, EventHandler } from './channel-types';
  */
 export function createIframeEventChannel(): EventChannel {
   const stops: Array<() => void> = [];
+  const attached: Array<{ event: string; handler: EventHandler }> = [];
 
   const getEventOn = (): ((event: string, cb: (...a: unknown[]) => void) => { stop?: () => void } | void) | null => {
     try {
@@ -51,10 +52,26 @@ export function createIframeEventChannel(): EventChannel {
       if (!eventOn) return false;
       try {
         const ret = eventOn(eventName, handler as (...a: unknown[]) => void);
-        if (ret && typeof ret.stop === 'function') stops.push(() => ret.stop?.());
+        if (ret && typeof ret.stop === 'function') {
+          stops.push(() => ret.stop?.());
+        }
+        attached.push({ event: eventName, handler });
         return true;
       } catch (err) {
         console.warn(`[Storyteller] iframe 通道注册 ${eventName} 失败：`, String(err));
+        return false;
+      }
+    },
+    remove(eventName: string, handler: EventHandler): boolean {
+      const idx = attached.findIndex((r) => r.event === eventName && r.handler === handler);
+      if (idx < 0) return false;
+      const stop = stops[idx];
+      stops.splice(idx, 1);
+      attached.splice(idx, 1);
+      try {
+        stop();
+        return true;
+      } catch {
         return false;
       }
     },

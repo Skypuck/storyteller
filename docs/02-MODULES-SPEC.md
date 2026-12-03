@@ -53,13 +53,12 @@
      **ADR-020 明示豁免** §2.5，限「收发送事件」一项；龙血玄黄插件同款）。
    - 事件名：优先 `window.TavernHelper.tavern_events`，回落 `getContext().eventTypes`，再回落内置常量（`resolveEventName`）。
 2. **事件职责（Linger 裁定）**：
-   - `message_sent` —— **仅记录发送意图**（提示词未组装、时序不可靠；`getChatMessages(-1)` 可能拿到上一条）。
-   - `chat_completion_prompt_ready` —— **首选改写点**（宿主 emit 后直接采用 `eventData.chat`）。
-   - `generate_after_data` —— **备选改写点**（`generate_data.prompt` 数组，更接近实际送入 LLM）。
+   - `message_sent` —— **仅记录发送意图 + 锚点 chat_id**（回调参数是 chat 数组下标，docs/08 L5917），不是改写点。
+   - `chat_completion_prompt_ready` —— **唯一写回点**（宿主 emit 后直接采用 `eventData.chat`；早于 GENERATE_AFTER_DATA）。
+   - `generate_after_data` —— **仅观测，不写回**（与 PROMPT_READY 改的是同批数据副本，写回会双重改写）。
    - `GENERATION_AFTER_COMMANDS` —— 观测（quiet_prompt）。
 3. **消息数组改写契约**：
-   - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
-   - **取文本兼容两形态**：`messageText` = `content ?? mes`（prompt 数组用 `{role, content}`；chat 数组如 PROMPT_READY 的 `eventData.chat` 用 `{is_user, mes}`）；写回 `setMessageText` 两边都写。
+   - **取文本兼容两形态**：`messageText` = `content ?? mes`（prompt 数组用 `{role, content}`；chat 数组用 `{is_user, mes}`）；写回 `setMessageText` 两边都写。
    - **玩家原话唯一可靠来源 = ST chat 数组**（docs/08 最终版，Investigator 取证）：`getChatMessages(range, { role:'user', hide_state:'unhidden' })` 返回 `{message_id, role, message, is_hidden}`；**prompt 数组没有玩家原话**（只有 role/content，注入模板也标 role:user，区分不了）。
    - **三级取法**（按 docs/08）：一级 = MESSAGE_SENT 锚点 chat_id（ST script.js L5917 回调参数即 chat 数组下标，最可靠）精确取这条；二级 = `getChatMessages(-1, {role:'user', hide_state:'unhidden'})` 最新用户楼；三级 = 都没有 → 直通不阻塞。
    - **防陈旧锚点**（Reviewer 观察点 2）：swipe / regenerate / continue 不触发 MESSAGE_SENT 会沿用上轮锚点 → 锚点需过「message_id 单调性校验」（锚点楼 id 必须 ≥ 最新用户楼 id），否则弃用走二级；清洗处理完（finally）把锚点置 -1，下轮强制走二级。

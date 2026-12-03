@@ -63,29 +63,37 @@
    ▼ ① 事件注册（ADR-020：ST 扩展主窗口 + eventSource 收事件）
    └─► SillyTavern.getContext().eventSource.on(...)（唯一需原生 eventSource 的部分，豁免限此项）
    │
-   ▼ ② message_sent —— 仅记录发送意图（不改写）
-   ├─► 此时提示词未组装，改 chat 时序不可靠；getChatMessages(-1) 可能拿到上一条
+   ▼ ② message_sent —— 仅记录发送意图 + **锚点 chat_id**（不改写）
+   ├─► 回调参数 chat_id = 消息在 chat 数组的下标（ST script.js L5917），最可靠锚点
    │
-   ▼ ③ 改写点（首选 CHAT_COMPLETION_PROMPT_READY，备选 GENERATE_AFTER_DATA）
+   ▼ ③ 取玩家原话（唯一可靠来源 = ST chat 数组，docs/08 铁律）
+   ├─► **禁止**从 `generate_data.prompt` 取（只有 role/content，玩家本句与注入模板同构、无字段可区分）
+   ├─► 一级：MESSAGE_SENT 锚点 chat_id 精确取（需过 message_id 单调性校验）
+   ├─► 二级：`getChatMessages(-1, {role:'user', hide_state:'unhidden'})` 最新用户楼
+   └─► 三级：都没取到 → 直通不阻塞
+   │
+   ▼ ④ 写回点（**仅** CHAT_COMPLETION_PROMPT_READY，避免双重改写）
    ├─► chat_completion_prompt_ready（eventData.chat: SendingMessage[]，宿主 emit 后直接采用）
-   └─► generate_after_data（generate_data.prompt: SendingMessage[]）
-   ├─► 找最后一条用户消息 → 清洗（独立会话）→ 掷骰 → 原地改写其 content
+   ├─► 清洗（独立会话）→ 掷骰 → 按「倒数第一条 role:user 且含原话前 10 字」定位写回（未命中直通）
+   ├─► GENERATE_AFTER_DATA / GENERATION_AFTER_COMMANDS：**仅观测，不写回**
    │    （监听器 **return promise**；宿主 emit 逐条 await → 时序乙：当轮必生效）
    │
-   ▼ ④ 独立清洗子会话（TavernHelper.generateRaw，静默）
+   ▼ ⑤ 独立清洗子会话（TavernHelper.generateRaw，静默）
    ├─► user_input + ordered_prompts[system 清洗说明 + 用户输入]、should_silence、无历史
    ├─► 输出 JSON → 容错提取 → Zod（CleansedJudgmentFromLlm）→ 注入 difficulty → CleansedJudgment
    ├─► 直接 rollD20(request)（清洗结果直接进 D20，owner 拍板）
    ├─► composeCleansedUserInput（清洗文本 + 已定裁决 + 掷骰结果）写回
    ├─► 8s 硬超时 / 非 JSON / Zod 不过 → **一律 resolve 回原输入**（绝不阻塞/挂起主模型）
    │
-   ▼ ⑤ 主模型生成
+   ▼ ⑥ 主模型生成
    └─► 楼层式对照 UI：默认显示原话，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断
 ```
 
 关键事实（docs/08/09 实证，勿再凭推断）：
+- **玩家原话取法（铁律）**：`generate_data.prompt` **禁止**用来取玩家输入；唯一可靠来源是 ST chat 数组（`getChatMessages` + MESSAGE_SENT 锚点，三级取法）。
 - **运行形态**：ST 扩展安装（manifest + 根 index.js）→ **主窗口**；效果层（清洗 / 注入 / 读写消息 / UI）一律走酒馆助手 `TavernHelper`；仅「收发送事件」用原生 eventSource（ADR-020 豁免限此项）。
 - `TavernHelper.generateRaw` 是**真实成员**（`@types/function/index.d.ts` readonly generateRaw）；清洗子会话走对象成员，取不到再回落全局（`resolveGenerateRaw`，来源写进自检区）。
 - `eventOn` **只存在于助手脚本 iframe**（`src/iframe/predefine.js` 注入）；主窗口无全局 `eventOn` → 事件只能走 eventSource（ADR-020 豁免）。
-- `message_sent` **不能当改写点**（提示词未组装，时序不可靠）；只做「记录发送意图」。
+- `message_sent` **不能当改写点**（提示词未组装）；只做「记录发送意图 + 锚点 chat_id」。
+- **写回点唯一**：仅 `CHAT_COMPLETION_PROMPT_READY`（早于 GENERATE_AFTER_DATA、改同批数据副本）；后者仅观测，双重写回会重复改写。
 - **硬约束（Reviewer 验收第 4 条）**：监听器/`cleanseMessageArray` 必须**始终 resolve**（绝不 reject 撒手），否则宿主 `await emit(...)` 永久挂起。清洗 8s 硬超时兜底，超时/失败一律 resolve 回原输入。

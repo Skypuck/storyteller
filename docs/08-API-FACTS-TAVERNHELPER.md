@@ -37,23 +37,40 @@ Storyteller（酒馆扩展）在酒馆里「用户点发送 → 生成前」拦�
 
 **其次（第二层根因）：就算把事件挂上了，`message_sent` 这类「发送事件」在事件源里是 `SillyTavern.eventSource` 发的，助手的 `eventOn` 只是包了一层 `eventSource.on`。扩展模式想收酒馆事件，正确入口是 `SillyTavern.getContext().eventSource`（龙血玄黄、狐神抚都是这么收的），不是虚构的全局 eventOn。**
 
-**唯一/最可行挂载点结论（最终形态，owner 2026-12-05 拍板：方案 A + 时序乙）**：
+**唯一/最可行挂载点结论（最终定案，owner 2026-12-05 第三次澄清：ST 扩展安装 + 酒馆助手实现效果，两者都要）**：
 
 | 方案 | 可行性 | 依据 |
 |---|---|---|
-| **A. 改走「酒馆助手脚本」通道（owner 已拍板采用）** | ✅ 全局 eventOn / tavern_events / generateRaw 都在助手脚本 iframe 里（`predefine.js` 注入）；**完全符合 AGENTS.md §2.5**；狐神抚就是活样板 | 助手 `predefine.js`、`script/iframe.ts`、狐神抚预设 |
-| ~~B. 扩展模式收 `SillyTavern.getContext().eventSource`~~ | ❌ **作废**（owner 否决） | ADR-018 已作废，见 ADR-019 |
-| C. 包 `TavernHelper.generate`（不是 generateRaw）改写 options | ⚠️ 只拦「卡片/第三方主动调助手生成」的请求，**不拦用户点发送的主生成流程** | docs/07 §九实测 |
-| D. 包宿主 `eventSource.emit` + AbortError 中止重发（龙血玄黄「发送门」） | ⚠️ 复杂、侵入宿主事件源，方案 A 下不需要 | 龙血玄黄 `plot-send-event-gate.ts` |
+| **最终定案：ST 扩展安装通道 + 主窗口运行，事件经 `SillyTavern.getContext().eventSource`（豁免），效果层全走 `window.TavernHelper`** | ✅ 与龙血玄黄插件模式完全一致：插件形态安装、大量能力通过助手/脚本机制提供。**这是唯一同时满足「扩展安装 + 助手效果」的路径** | 龙血玄黄 `entry-extension.ts`（插件模式）+ `init.ts`（eventSource.on）；本取证 §一/§二 |
+| ~~方案 A（助手脚本形态）~~ | ❌ **作废**（owner 澄清：「我要的是能通过酒馆插件系统安装…又回到一开始的设计了」） | ADR-019 作废，见 ADR-020 |
+| ~~方案 B（扩展 + eventSource 豁免）~~ | ❌ 作废（owner 澄清 A/B 是伪二选一） | ADR-018 作废 |
+| 包 `TavernHelper.generate`（不是 generateRaw）改写 options | ⚠️ 只拦「卡片/第三方主动调助手生成」，不拦用户点发送 | docs/07 §九实测 |
 
-**方案 A 正确实现路径（复核结论）**：
-1. **运行环境**：助手把脚本内容包进隐藏 iframe（`src/panel/script/iframe.ts` `createSrcContent`：`<script src=predefine_url> <script type=module>${content}</script>`；`Iframe.vue` `v-show="false"` 隐藏）。iframe 里 `window.eventOn` / `window.tavern_events` / `window.generateRaw` / `window.SillyTavern`（getter，含 `getContext().eventSource`）**全部可用**（`predefine.js` 注入）。
-2. **事件注册**：直接用 iframe 全局 `eventOn(tavern_events.MESSAGE_SENT, ...)`（狐神抚同款 `const eventOn = (...e) => getFn("eventOn")?.(...e)`）。**无需** `SillyTavern.getContext().eventSource`（但若需要它也已在 iframe window 上，`predefine.js` 注入了 `SillyTavern` getter）。
-3. **清洗子会话**：`TavernHelper.generateRaw`（对象成员，`predefine.js` 把 `window.parent.TavernHelper` 整个 merge 进 iframe window）或全局 `generateRaw`（`_bind` 注入）——**两种都在 iframe 里可用**；仍按 ADR-017「先对象成员 → 再全局回落」。
-4. **UI 挂载（关键，狐神抚实证）**：脚本 iframe 是隐藏的（`v-show="false"`），**所有 DOM 必须挂到父窗口**。狐神抚做法：`D = window.parent !== window ? window.parent : window; R = D.document;` 然后所有浮窗/面板 DOM 操作都走 `R`（`R.documentElement`、`R.getElementById`、`R.querySelector` 等）。Storyteller 的浮窗/楼层面板/设置窗必须同样改为操作 `parent.document`。
-5. **时序乙**：生成前事件（`CHAT_COMPLETION_PROMPT_READY` 首选 / `GENERATE_AFTER_DATA` 备选）回调里 await 清洗，监听器 return promise；8s 硬超时，超时/失败放行原输入。
+**最终定案正确实现路径（主窗口，复核结论）**：
+1. **运行环境 = ST 扩展主窗口**（manifest.json + 根 index.js 保留，ST 扩展安装器识别）。主窗口**有** `window.TavernHelper` 对象（含 `tavern_events` 常量、`generateRaw`、`injectPrompts`、`getChatMessages` 等——助手 `src/function/index.ts` `initTavernHelperObject()` 在主窗口 `globalThis.TavernHelper = getTavernHelper()`）；主窗口**没有**全局 `eventOn` / `tavern_events`（那是 iframe predefine 注入的，主窗口无赋值——已 grep 实证）。
+2. **事件注册**：`SillyTavern.getContext().eventSource.on(...)`（龙血玄黄插件模式实证 L624/L942）。事件名用 `window.TavernHelper.tavern_events`（主窗口 TavernHelper 上有此常量！）或 `SillyTavern.getContext().eventTypes`。**这是唯一需要原生 eventSource 的部分（ADR-020 明示豁免）**。
+3. **清洗子会话**：`window.TavernHelper.generateRaw`（对象成员，主窗口直接可用）。
+4. **注入/读消息/其他效果层**：`window.TavernHelper.injectPrompts` / `getChatMessages` / `setChatMessages` 等，主窗口直接可用。
+5. **UI 挂载**：主窗口直接 DOM 操作（无 iframe 隐藏问题；ST 扩展本来就在主窗口，`document` 就是主窗口 document）。
+6. **时序乙**：`CHAT_COMPLETION_PROMPT_READY`（首选，宿主 emit 后直接采用 eventData.chat）或 `GENERATE_AFTER_DATA`（备选）回调 await 清洗 + return promise + 8s 硬超时。
 
-**给 Dev 的最短可行路径（方案 A）**：把构建产物从「ST 扩展 manifest 通道」改为「助手全局脚本」（README 方式 B：`import 'https://.../narrative-engine.js'`）；入口不再走 `extension-entry.ts`（主窗口自启动），而是脚本内容本身在 iframe 里 `<script type=module>` 执行；事件用 iframe 全局 `eventOn`；DOM 全走 `parent.document`。
+**给 Dev 的最短可行路径（最终定案）**：保留 manifest.json + 根 index.js（扩展通道不变）；事件注册改为 `SillyTavern.getContext().eventSource.on(...)`（挂 `CHAT_COMPLETION_PROMPT_READY` 首选 / `GENERATE_AFTER_DATA` 备选，`MESSAGE_SENT` 仅记录）；清洗子会话 `window.TavernHelper.generateRaw`；效果层全走 TavernHelper；DOM 直接用主窗口 document；自检 6 行。
+
+### 主窗口（ST 扩展）下「各效果层能否走助手」逐项实证（源码级）
+
+主窗口调用 `window.TavernHelper.X(...)` 与 iframe 调用的唯一差别是 `this` 绑定（`predefine.js` 在 iframe 里做 `value.bind(window)`）。所以关键看每个 API **是否依赖 `this`/iframe 上下文**。逐个核实：
+
+| 效果层 | 接口 | 主窗口可用？ | 证据（源码） |
+|---|---|---|---|
+| 清洗子会话 | `TavernHelper.generateRaw(config)` | ✅ 可用 | `src/function/generate/generateRaw.ts` 无 `this:` / `_getIframeName` 引用，用模块级 `eventSource`/`oai_settings` 等；不依赖 iframe |
+| 读楼层 | `TavernHelper.getChatMessages(range)` | ✅ 可用 | `src/function/chat_message.ts` `getChatMessages` 是普通函数，用模块级 `chat`，无 `this` |
+| **读楼层 DOM** | `TavernHelper.retrieveDisplayedMessage(id)` | ✅ 可用 | `src/function/displayed_message.ts`：内部 `` $(`#chat > .mes[mesid="${id}"]`, window.parent.document) `` —— **显式指向 `window.parent.document`**（主窗口里 parent===window，等价；iframe 里指向酒馆主窗口），两形态都安全 |
+| 注入 | `TavernHelper.injectPrompts(prompts, opts)` | ✅ 可用 | `src/function/inject.ts` 普通函数，用模块级 `setExtensionPrompt`/`extension_prompts`，无 `this` |
+| 写消息 | `TavernHelper.setChatMessages(...)` | ✅ 可用 | `src/function/chat_message.ts` 普通函数，用模块级 `chat` |
+| UI 挂载 | 直接 DOM（`document`） | ✅ 可用（更简单） | ST 扩展本来就在主窗口，`document` 即主窗口 document，无需 `parent.document` |
+| **事件收发送** | `SillyTavern.getContext().eventSource.on(...)` | ⚠️ **必须原生（唯一豁免）** | 主窗口无全局 `eventOn`/`tavern_events`（只有 `window.TavernHelper.tavern_events` 常量，无 `eventOn` 方法）；`eventSource` 是 ST 原生事件源。龙血玄黄插件模式实证 |
+
+**结论**：除「事件收发送」一项外，**其余所有效果层在主窗口都能直接走 `window.TavernHelper`**（因为助手把公开 API 都挂在主窗口 `window.TavernHelper` 上且它们不依赖 iframe 上下文）。所以「扩展安装 + 助手实现效果」完全成立且不矛盾。唯一必须用原生的是**事件订阅**（`getContext().eventSource`）——这就是 ADR-020 的豁免范围（限「收发送事件」，不扩大到其他效果层）。
 
 ---
 

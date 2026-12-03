@@ -2,19 +2,10 @@
  * ============================================================================
  * DOM 宿主收口 — src/bridge/dom-host.ts
  * ----------------------------------------------------------------------------
- * **方案 A（owner 2026-12-05 最终拍板）：Storyteller 作为「酒馆助手全局脚本」运行。**
- * 助手把脚本内容装进一个**隐藏 iframe**（`src/panel/script/iframe.ts` createSrcContent；
- * `Iframe.vue` v-show="false"）→ 本代码的 `window`/`document` 是那个隐藏 iframe 的，
- * **直接往 document 里塞 UI 用户看不到**。
- *
- * 狐神抚同款解法（docs/08 第五点实证）：
- *   let D; try { D = window.parent !== window ? window.parent : window; }
- *   catch { D = window; }
- *   const R = D.document;   // 所有 DOM 都操作 R
- *
- * 因此本文件提供 `getHostDocument()` / `getHostWindow()`：iframe 内取父窗口，
- * 正常页面（CDN 直载/测试）取自身。**所有 visuals 与 bridge 的 DOM 操作都必须经此收口。**
- * 说明：这不是「兼容原生酒馆」，是助手脚本 iframe 环境的必然要求（ADR-019）。
+ * **最终定案（ADR-020）：ST 扩展安装 + 酒馆助手实现效果**。
+ * ST 扩展运行在**主窗口**（不是隐藏 iframe），`document` 即宿主文档，
+ * 直接 DOM 操作即可。本文件保留为收口层：主窗口下 `getHostDocument()` 返回自身；
+ * 若未来以助手脚本（iframe）形态运行（已作废的方案 A 留档），仍能正确取父窗口。
  * ============================================================================
  */
 

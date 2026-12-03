@@ -11,6 +11,7 @@
 - **事件与清洗子会话：按 Linger 裁定修正**（2026-12-05）：`TavernHelper.generateRaw` 是**真实成员**，清洗子会话**改回 `TavernHelper.generateRaw`**（此前误改 `getGlobalFn('generateRaw')`，扩展主窗口拿不到会恒失败）；取值顺序**先对象成员 → 再全局回落**，来源写进自检区（docs/08、09、ADR-017）。事件注册通道 A/B 二选一**等 owner 拍板**，暂不改。
 - **owner 拍板（2026-12-05 晚）：通道 B + 时序乙，已接线实现**：事件注册走 `SillyTavern.getContext().eventSource.on`（ADR-018 明示豁免 §2.5）；改写点首选 `CHAT_COMPLETION_PROMPT_READY`（备选 `GENERATE_AFTER_DATA`）；监听器 return promise 让 emit 的 await 等到改写完成；MESSAGE_SENT 仅记录、GENERATION_AFTER_COMMANDS 仅观测；**硬约束：监听器/cleanseMessageArray 必须始终 resolve**（8s 硬超时兜底，超时/失败 resolve 回原输入）。
 - **⚠️ 通道 B 已作废（2026-12-05 最终拍板：方案 A）**：owner 最终决定改为**酒馆助手脚本形态**（iframe 全局 eventOn / tavern_events / generateRaw，狐神抚同款），完全符合 AGENTS.md §2.5，**不需要 eventSource 豁免**。ADR-018 作废，**ADR-019 为现行**。实现已改：事件通道走 `createIframeEventChannel`（channel-iframe），安装改「酒馆助手全局脚本」（README 唯一路径），UI 全挂父窗口（`src/bridge/dom-host.ts` 收口），main.ts 末尾 iframe 自启动；清洗仍 `TavernHelper.generateRaw` 成员优先。
+- **✅ 最终定案（2026-12-05 深夜，ADR-020 取代 ADR-018/019）**：owner 最终澄清「ST 扩展安装通道 + 酒馆助手实现效果，两者都要」（A/B 是伪二选一）。实现已改回：安装 = ST 扩展（manifest + 根 index.js）；事件 = `SillyTavern.getContext().eventSource.on`（ADR-020 豁免限「收发送事件」一项）；效果层（清洗 generateRaw / 注入 injectPrompts / 读写消息 / UI 主窗口 DOM）一律走酒馆助手；时序乙 + preferLast(eventMakeLast) + 幂等(handledRaws) 保持。85 测试全绿。
 - **P1（2026-12-05，Linger 放行）已完成**：docs/01 补「发送→拦截→清洗→掷骰→改写→主模型」管线；docs/02 补事件系统/拦截器契约与可视化诊断模块；DECISIONS 加 ADR-017（事件职责分工 + generateRaw 取值）；自检精简到约 6 行（删恒 true「助手有/无」、探针日志不进 UI、事件注册并入事件源行）；改写点注释（generate_after_data / chat_completion_prompt_ready 二选一，message_sent 仅记录）。
 
 ## 已完成模块
@@ -35,10 +36,10 @@
 | **独立清洗会话** | `src/bridge/cleanse-session.ts` + spec（12 例）、`src/prompts/cleanse.ts` | `generateRaw`（静默、无历史、短 JSON）→ 容错提取 → Zod → **rollD20** → 写回文本；8s 超时；失败抛错由调用方放行 |
 | **清洗判定契约** | `src/pipeline/types.ts` | `CleansedJudgment`（targetDC/difficulty/advantageState/forcedOutcome/expressionType/actionDescription/cleansedText）+ `CleansedJudgmentFromLlmSchema`；Trace 增 `judgment` |
 | **浮窗可拖可关** | `src/visuals/drag.ts`、`overlay.ts`、`settings-window.ts` | 标题栏拖拽移动 + ✕ 关闭（悬浮窗与设置窗均支持） |
-| **事件拦截（挂载点修正）** | `src/bridge/interceptor.ts` + spec（17 例） | **方案 A：iframe 全局 eventOn 注册**（ADR-019，channel-iframe）；`chat_completion_prompt_ready` 首选改写 / `generate_after_data` 备选 / `message_sent` 仅记录 / `GENERATION_AFTER_COMMANDS` 观测；监听器 return promise（时序乙）；消息数组原地改最后一条用户消息；dryRun 不改；幂等防二次；**监听器始终 resolve（8s 硬超时兜底）**；探针记录哪些事件真触发 |
+| **事件拦截（挂载点修正）** | `src/bridge/interceptor.ts` + spec（17 例） | **ADR-020：eventSource.on 注册**（豁免限收事件）；`chat_completion_prompt_ready` 首选改写 / `generate_after_data` 备选 / `message_sent` 仅记录 / `GENERATION_AFTER_COMMANDS` 观测；监听器 return promise（时序乙）；消息数组原地改最后一条用户消息；dryRun 不改；幂等（handledRaws）；**监听器始终 resolve（8s 硬超时兜底）**；探针记录哪些事件真触发 |
 | **楼层式对照层** | `src/visuals/floor-entry.ts` | 聊天流插入「像楼层的条目」：默认显示原话，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断；挂楼层 → 聊天区 → body 三级 |
 | **肉眼自检面板** | `src/visuals/overlay.ts` + `src/bridge/main.ts` | 浮窗显示：状态机（待清洗/已触发/已改写/失败）、事件源 + 已挂事件、generateRaw 来源、每事件触发次数、最近一次 payload 摘要（docs/09 §5.3 精简版） |
-| **全局事件注册（关键修复）** | `src/bridge/events.ts` + `interceptor.ts` | **eventOn 只在助手脚本 iframe 里存在**（docs/08 实证）；**方案 A 下走 channel-iframe（iframe 全局 eventOn，ADR-019）**，不再用全局 eventOn 探测失败的主窗口路径 |
+| **全局事件注册（关键修复）** | `src/bridge/channel-eventsource.ts` + `interceptor.ts` | **ADR-020：eventSource.on 收发送事件**（主窗口唯一通道，豁免限此项）；事件名 TavernHelper.tavern_events / eventTypes；`eventMakeLast` 接线（preferLast）；不再用全局 eventOn（主窗口无） |
 | **清洗子会话（已修正）** | `src/bridge/cleanse-session.ts` | **`TavernHelper.generateRaw` 真实存在**，清洗走它（此前误改全局函数已改回，Linger 裁定）；失败放行原输入 |
 
 ## 里程碑 1 交付内容（与任务书 03 对应）
@@ -61,5 +62,5 @@
   - **待实测确认**：① 改写点二选一（generate_after_data / chat_completion_prompt_ready）在当前宿主是否真采用改写后的数组；② `ordered_prompts` 在当前助手版本是否被接受。
 
 ## 下一步计划
-1. **owner 酒馆实测验收（方案 A + 时序乙）**：按 README 以「酒馆助手全局脚本」安装（import CDN 行），发一句话 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 楼层式条目（原话 + 下拉看润色后提示词/判定/掷骰）→ AI 回复与裁决一致。若事件没收到/没改写/卡住，按自检区（事件源含「助手脚本 iframe」、状态机、每事件计数、最近 payload）定位。
+1. **owner 酒馆实测验收（最终定案 ADR-020：扩展安装 + eventSource 收事件 + 时序乙）**：按 README 以 ST 扩展通道安装，发一句话 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 楼层式条目（原话 + 下拉看润色后提示词/判定/掷骰）→ AI 回复与裁决一致。若事件没收到/没改写/卡住，按自检区（事件源含「SillyTavern eventSource」、状态机、每事件计数、最近 payload）定位。
 2. 里程碑 2：节奏控制器/叙事者、结构化状态改写（on_user_input / on_state_validate 钩子）、记忆 Wiki、事件/清洗链路收成插件（docs/09 §三.5）、docs/01/02 完整管线收口。

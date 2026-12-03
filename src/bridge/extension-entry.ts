@@ -5,22 +5,20 @@ import {
 
 /**
  * ============================================================================
- * 酒馆助手「全局脚本」入口 — src/bridge/extension-entry.ts
+ * ST 扩展入口 — src/bridge/extension-entry.ts
  * ----------------------------------------------------------------------------
- * **方案 A（owner 2026-12-05 最终拍板）：本引擎以「酒馆助手脚本」形态运行。**
- * 助手把脚本内容装进一个隐藏 iframe（`src/panel/script/iframe.ts`
- * createSrcContent 注入 `predefine.js`），于是 iframe 全局拥有：
- *   `eventOn` / `eventOnce` / `eventMakeLast` / `tavern_events` / `generateRaw` /
- *   `TavernHelper`（predefine.js 把 parent.TavernHelper._bind merge 进 iframe window）。
- * 完整符合 AGENTS.md §2.5「只走酒馆助手」：**不需要任何原生 eventSource 豁免**。
+ * **最终定案（owner 2026-12-05 最终澄清，ADR-020，取代 ADR-018/019）**：
+ *   ST 扩展安装通道 + 酒馆助手实现效果，两者都要。
+ *   - 安装：manifest.json + 根 index.js，扩展安装器识别（本文件为扩展入口）。
+ *   - 运行：酒馆主窗口。事件 = `SillyTavern.getContext().eventSource`（ADR-020 豁免限此项）；
+ *     效果层（清洗 / 注入 / 读写消息 / UI）一律走酒馆助手 `TavernHelper`。
+ *   - DOM：主窗口直接操作（扩展本来就在主窗口，无 iframe 隐藏问题；
+ *     `dom-host.ts` 保留为收口，主窗口下返回自身）。
  *
  * 本文件职责：
- *   1. 加载即幂等启动（ensureBridgeStarted），重复加载不重复挂载；
- *   2. UI 全部挂**父窗口文档**（`src/bridge/dom-host.ts` 收口），因为 iframe 隐藏。
+ *   1. 加载即幂等启动（ensureBridgeStarted），重复加载不重复挂载。
  *
- * 安装方式（README）：在酒馆助手的「脚本」里新建脚本，内容一行
- *   `import 'https://cdn.jsdelivr.net/gh/Skypuck/storyteller@main/dist/narrative-engine.js'`
- * 或粘贴构建产物。不再走 SillyTavern 扩展 manifest 通道。
+ * 历史：方案 A（助手脚本 iframe eventOn，ADR-019）已作废；仅 channel-iframe.ts 留档。
  * ============================================================================
  */
 

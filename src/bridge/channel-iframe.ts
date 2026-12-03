@@ -1,17 +1,16 @@
 /**
  * ============================================================================
- * 【骨架·未接线】方式 A：助手脚本身份的事件通道 — src/bridge/channel-iframe.ts
+ * 【已作废】方式 A：助手脚本身份的事件通道 — src/bridge/channel-iframe.ts
  * ----------------------------------------------------------------------------
- * 状态：**骨架，未被任何模块引用，不参与构建**。等 owner 拍板选型后接线。
- * 依据：docs/08-API-FACTS-TAVERNHELPER.md（Investigator 取证）
+ * **⚠️ 已作废（2026-12-05 被 ADR-020 取代）**：owner 最终澄清「扩展安装 + 助手效果两者都要」，
+ * 纯助手脚本形态（方案 A）不再采用。本文件**仅留档备查，不引用**（ADR-019 历史记录）。
+ *
+ * 历史依据：docs/08-API-FACTS-TAVERNHELPER.md（Investigator 取证）
  *   方式 A = 把 Storyteller 做成「酒馆助手脚本」，运行在助手创建的 iframe 里。
  *   只有这种形态下，全局 eventOn / tavern_events 才存在（src/iframe/predefine.js 注入）。
  *   完全符合 AGENTS.md §2.5「只走助手，不碰原生酒馆」。
  * 代价：安装形态要改（不再是 ST 扩展 manifest 通道），UI 挂载点需按 iframe 环境重估。
- *
- * 接线方式（拍板后）：
- *   main.ts 里改一行：import { createEventChannel } from './channel-iframe'
- *   const channel = createEventChannel();  // 与 channel-eventsource 同接口，二选一
+ * 现行：见 channel-eventsource.ts（eventSource 收事件，ADR-020 豁免限此项）。
  * ============================================================================
  */
 

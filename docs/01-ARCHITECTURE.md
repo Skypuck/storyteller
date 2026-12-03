@@ -55,13 +55,13 @@
 
 ## 2.5 实际链路（发送 → 拦截 → 清洗 → 掷骰 → 改写 → 主模型）
 
-> 本小节描述当前 MVP 真正执行的链路（docs/08/09 实证 + Linger 裁定 + **owner 2026-12-05 最终拍板：方案 A + 时序乙**）。
+> 本小节描述当前 MVP 真正执行的链路（docs/08/09 实证 + Linger 裁定 + **owner 2026-12-05 最终澄清：ADR-020，取代 ADR-018/019**）。
 
 ```text
 [用户在酒馆发送消息]
    │
-   ▼ ① 事件注册（方案 A：助手脚本 iframe 全局 eventOn）
-   └─► eventOn(tavern_events.MESSAGE_SENT, ...) 等（狐神抚同款；ADR-019；无 §2.5 冲突、无豁免）
+   ▼ ① 事件注册（ADR-020：ST 扩展主窗口 + eventSource 收事件）
+   └─► SillyTavern.getContext().eventSource.on(...)（唯一需原生 eventSource 的部分，豁免限此项）
    │
    ▼ ② message_sent —— 仅记录发送意图（不改写）
    ├─► 此时提示词未组装，改 chat 时序不可靠；getChatMessages(-1) 可能拿到上一条
@@ -84,8 +84,8 @@
 ```
 
 关键事实（docs/08/09 实证，勿再凭推断）：
-- **运行形态**：助手把脚本装进隐藏 iframe（`src/panel/script/iframe.ts` createSrcContent 注入 `predefine.js`）→ iframe 全局有 `eventOn` / `tavern_events` / `generateRaw` / `TavernHelper`。**所有 UI DOM 必须挂父窗口**（`src/bridge/dom-host.ts` 收口）。
+- **运行形态**：ST 扩展安装（manifest + 根 index.js）→ **主窗口**；效果层（清洗 / 注入 / 读写消息 / UI）一律走酒馆助手 `TavernHelper`；仅「收发送事件」用原生 eventSource（ADR-020 豁免限此项）。
 - `TavernHelper.generateRaw` 是**真实成员**（`@types/function/index.d.ts` readonly generateRaw）；清洗子会话走对象成员，取不到再回落全局（`resolveGenerateRaw`，来源写进自检区）。
-- `eventOn` **只存在于助手脚本 iframe**（`src/iframe/predefine.js` 注入）；主窗口无全局 `eventOn` → 方案 A 是唯一「只走助手」路径（ADR-019；ADR-018 eventSource 豁免已作废）。
+- `eventOn` **只存在于助手脚本 iframe**（`src/iframe/predefine.js` 注入）；主窗口无全局 `eventOn` → 事件只能走 eventSource（ADR-020 豁免）。
 - `message_sent` **不能当改写点**（提示词未组装，时序不可靠）；只做「记录发送意图」。
 - **硬约束（Reviewer 验收第 4 条）**：监听器/`cleanseMessageArray` 必须**始终 resolve**（绝不 reject 撒手），否则宿主 `await emit(...)` 永久挂起。清洗 8s 硬超时兜底，超时/失败一律 resolve 回原输入。

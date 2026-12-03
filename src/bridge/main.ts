@@ -21,21 +21,22 @@ import {
 import { TavernHelperLike, requireTavernHelper } from './tavern';
 import { CleanseError, runCleansingSession } from './cleanse-session';
 import { installPromptInterceptors, PromptInterceptHandle } from './interceptor';
-import { EVENTS, getGlobalFn } from './events';
-import { createIframeEventChannel } from './channel-iframe';
-import { isInScriptIframe } from './dom-host';
+import { EVENTS } from './events';
+import { createEventSourceChannel } from './channel-eventsource';
 
 /**
  * ============================================================================
  * 酒馆适配桥接层 — src/bridge/main.ts
  * ----------------------------------------------------------------------------
- * 主依赖 = 酒馆助手（AGENTS.md §2.5）；不做原生兼容、不设降级分支。
- * 核心链路（已按实测修正）：
- *   用户发送 → **挂 tavern_events 的事件拦截**（chat_completion_prompt_ready /
- *   generate_after_data，真正的主发送链路）→ 独立会话清洗（generateRaw 静默）
- *   → 结构化判定 Zod → **直接 rollD20** → 改写消息数组中的用户消息内容
- *   → 主模型生成 → 楼层式对照层展示「原话 + 下拉看润色后提示词/判定/掷骰」。
- * 失败（超时/非 JSON/Zod 不过）一律放行原输入，绝不阻塞主模型。
+ * 主依赖 = 酒馆助手（AGENTS.md §2.5 + ADR-020 豁免）；不做原生兼容、不设降级分支。
+ * 核心链路（最终定案，ADR-020）：
+ *   用户发送 → **eventSource 收发送事件**（ADR-020 豁免限此项；唯一需原生 eventSource 的部分）
+ *   → 拦截（chat_completion_prompt_ready 首选 / generate_after_data 备选）
+ *   → 独立会话清洗（TavernHelper.generateRaw 静默）→ 结构化判定 Zod → **直接 rollD20**
+ *   → 改写消息数组中的用户消息内容 → 主模型生成
+ *   → 楼层式对照层展示「原话 + 下拉看润色后提示词/判定/掷骰」。
+ * 效果层一律走助手：清洗 generateRaw / 注入 injectPrompts / 读写消息 getChatMessages 等。
+ * 失败（超时/非 JSON/Zod 不过）一律 resolve 放行原输入，绝不阻塞主模型。
  * ============================================================================
  */
 
@@ -310,8 +311,8 @@ export function startStorytellerBridge(
     }
   };
 
-  // —— 安装事件拦截（方案 A：助手脚本 iframe 全局 eventOn；时序乙：await 清洗）——
-  const channel = createIframeEventChannel();
+  // —— 安装事件拦截（最终定案 ADR-020：ST 扩展主窗口 + eventSource 收事件；时序乙：await 清洗）——
+  const channel = createEventSourceChannel();
   intercept = installPromptInterceptors(
     channel,
     cleanseHandler,
@@ -328,11 +329,10 @@ export function startStorytellerBridge(
 
   // 事件源写进自检区（docs/09 §5.3：并入第一行；区分「注册失败」与「注册成功但不触发」）。
   const attached = intercept.attachedEvents();
-  const envLabel = isInScriptIframe() ? '助手脚本 iframe' : '主窗口/直载';
   if (attached.length === 0) {
-    setEventSource(`未挂上事件（${envLabel}；${channel.describe()} 不可用）`);
+    setEventSource(`未挂上事件（主窗口 · ${channel.describe()} 不可用）`);
   } else {
-    setEventSource(`已挂 ${attached.length} 个事件（${envLabel} · ${channel.describe()}）：${attached.join(', ')}`);
+    setEventSource(`已挂 ${attached.length} 个事件（主窗口 · ${channel.describe()}）：${attached.join(', ')}`);
   }
   renderOverlayNow('idle', null, '待机，发送消息开始清洗');
 

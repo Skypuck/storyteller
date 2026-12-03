@@ -10,18 +10,18 @@ import { getGlobalFn, registerEvent } from './events';
 import type { EventChannel, EventHandler } from './channel-types';
 
 /**
- * 事件拦截器单元测试 — 方案 A（iframe eventOn）+ 时序乙（await 清洗）。
+ * 事件拦截器单元测试 — ADR-020（ST 扩展主窗口 eventSource）+ 时序乙（await 清洗）。
  * 模拟一个「async emit、逐条 await 监听器」的通道（Investigator 实证：
- * 助手事件源 emit 是 async，`await listeners[i].apply(...)`）。
+ * ST eventSource.emit 是 async，`await listeners[i].apply(...)`）。
  */
 
 /** 模拟 EventChannel：注册 + async emit（逐条 await 监听器返回值）。 */
 function stubChannel(): TestChannel {
   const listeners = new Map<string, Array<EventHandler>>();
   const channel: EventChannel = {
-    kind: 'iframe-eventOn',
+    kind: 'st-eventSource',
     isAvailable: () => true,
-    describe: () => '测试 stub iframe eventOn',
+    describe: () => '测试 stub eventSource',
     on(eventName: string, handler: EventHandler): boolean {
       const arr = listeners.get(eventName) ?? [];
       arr.push(handler);
@@ -97,7 +97,7 @@ describe('getGlobalFn / registerEvent — 保留兼容探测', () => {
   });
 });
 
-describe('installPromptInterceptors — 方案 A（iframe eventOn）挂载与改写', () => {
+describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写', () => {
   it('挂上核心事件（MESSAGE_SENT / CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA / GENERATION_AFTER_COMMANDS）', () => {
     const channel = stubChannel();
     const handle = installPromptInterceptors(channel, okHandler('X'));

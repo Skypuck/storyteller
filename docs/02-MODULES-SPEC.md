@@ -46,11 +46,12 @@
 
 ## 模块 E：事件系统与提示词拦截器（Event System & Interceptor）
 
-> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定 + **owner 最终拍板：方案 A + 时序乙**）。
+> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定 + **owner 最终澄清：ADR-020**）。
 
-1. **事件注册（已定：方案 A，iframe 全局 eventOn）**：
-   - `eventOn(tavern_events.MESSAGE_SENT, ...)` 等（狐神抚同款 `getFn` 写法；**ADR-019**，无 §2.5 冲突、无豁免）。
-   - 运行环境：助手把脚本装进隐藏 iframe（`predefine.js` 注入全局 eventOn / tavern_events / generateRaw / TavernHelper）。
+1. **事件注册（已定：eventSource，ADR-020 豁免限此项）**：
+   - `SillyTavern.getContext().eventSource.on(...)`（主窗口唯一能收发送事件的通道；
+     **ADR-020 明示豁免** §2.5，限「收发送事件」一项；龙血玄黄插件同款）。
+   - 事件名：优先 `window.TavernHelper.tavern_events`，回落 `getContext().eventTypes`，再回落内置常量（`resolveEventName`）。
 2. **事件职责（Linger 裁定）**：
    - `message_sent` —— **仅记录发送意图**（提示词未组装、时序不可靠；`getChatMessages(-1)` 可能拿到上一条）。
    - `chat_completion_prompt_ready` —— **首选改写点**（宿主 emit 后直接采用 `eventData.chat`）。
@@ -60,11 +61,11 @@
    - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
    - 清洗后**原地改写其 `content`**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
    - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
-   - **preferLast 接线**：改写事件（首选/备选）注册时传 `{ preferLast: true }` → `channel-iframe` 优先 `eventMakeLast`（保证我们的改写最后跑、不被后续监听器覆盖），取不到回落 `eventOn`。
-   - **幂等**：`handledRaws` 集合（按原话记录本回合已清洗，不依赖改写标记——两个事件可能给不同数组，备选拿到的原话不带标记）；`MESSAGE_SENT`（新回合）清空集合；集合上限 20 条防无限增长。
+   - **preferLast 接线**：改写事件注册时传 `{ preferLast: true }` → `eventMakeLast`（保证改写最后跑、不被后续监听器覆盖），取不到回落 `eventSource.on`。
+   - **幂等**：`handledRaws` 集合（按原话记录本回合已清洗，不依赖改写标记）；`MESSAGE_SENT`（新回合）清空；上限 20 条。
    - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则宿主 `await emit(...)` 永久挂起）；8s 硬超时，超时/失败 resolve 回原输入。
-4. **UI 挂载**：脚本 iframe 隐藏 → **所有 DOM 挂父窗口**（`src/bridge/dom-host.ts` 收口：`getHostDocument()`/`getHostWindow()`；狐神抚同款 `D = parent, R = D.document`）。
-5. **清洗子会话**：`TavernHelper.generateRaw`（**真实成员**，docs/08 最终版）→ `resolveGenerateRaw` 先对象成员、后全局（iframe 回落）；静默、无历史、ordered_prompts；来源写进自检区。
+4. **效果层一律走助手**：清洗子会话 `TavernHelper.generateRaw`（成员优先 → 全局回落，来源写自检）；注入 `injectPrompts`；读/写消息 `getChatMessages`/`setChatMessages`；楼层读取 `retrieveDisplayedMessage`。
+5. **UI**：主窗口直接 DOM（扩展在主窗口；`dom-host.ts` 收口，主窗口返回自身）。
 6. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
 
 ## 模块 F：可视化诊断（Visuals / Self-Check）

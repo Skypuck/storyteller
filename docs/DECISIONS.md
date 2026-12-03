@@ -181,7 +181,9 @@
   - 时序方案「乙」：在生成前事件里 **await 清洗**（监听器必须 `return` promise，让 emit 的 await 真正等到改写完成；当轮必生效，用户等几秒）；**保留 8s 硬超时**，超时/失败放行原输入。
 - **原因**：owner 拍板；这是扩展形态下唯一可行路径（证据见 docs/08 结论 + 事件时间窗章节）。此豁免必须写进 ADR，避免后续 Agent 误当「兼容原生」扩大化。
 
-## ADR-019：通道最终选型 = 酒馆助手脚本形态（方案 A）+ 时序乙（owner 最终拍板，2026-12-05，取代 ADR-018）
+## ADR-019：通道选型 = 酒馆助手脚本形态（方案 A）+ 时序乙（owner 拍板，2026-12-05）
+
+> **⚠️ 已作废（2026-12-05 被 ADR-020 取代）**：owner 最终澄清「扩展安装 + 助手效果两者都要」，方案 A（纯助手脚本形态）作废。本条仅留档备查。
 
 - **背景**：owner 先拍「通道 B（扩展 + eventSource 豁免）」，随即**最终拍板改为方案 A**（原话转达：「通道 = 酒馆助手脚本（方案 A）：改成助手脚本形态，运行在助手创建的 iframe 环境里，用 iframe 全局 eventOn / tavern_events / generateRaw（狐神抚同款路径）。完全符合 AGENTS.md 主依赖酒馆助手铁律，不需要原生 eventSource 豁免」）。ADR-018 作废。
 - **决定**（以本条为准，取代 ADR-018）：
@@ -192,3 +194,16 @@
   - **清洗子会话**：`TavernHelper.generateRaw`（iframe 里对象成员与全局都有；先对象成员 → 再全局回落，来源写自检）。
   - **UI 挂载**：脚本 iframe 隐藏（`v-show="false"`），所有 DOM 走 `parent.document`（狐神抚 `D = window.parent; R = D.document` 同款）。
 - **原因**：owner 最终拍板；方案 A 完全符合 AGENTS.md §2.5「只走助手、不碰原生」，无需豁免；狐神抚为同形态活样板。
+
+## ADR-020：最终定案 = ST 扩展安装通道 + 酒馆助手实现效果（owner 最终澄清，2026-12-05，取代 ADR-019）
+
+- **背景**：owner 先后拍过「通道 B（扩展+eventSource 豁免）」→「方案 A（助手脚本形态）」，最终澄清（原话）：「我要的是一个能够通过酒馆插件系统安装，但是通过酒馆助手实现效果的。现在又回去一开始的设计了。」即 A/B 是伪二选一，最终形态 = **ST 扩展安装通道 + 酒馆助手实现效果，两者都要**。ADR-018/019 均作废。
+- **决定**（以本条为准）：
+  - **安装 = ST 扩展**（manifest.json + 根 index.js 保留，「扩展 → 安装扩展程序 → 粘贴仓库地址」可识别）。
+  - **运行 = 酒馆主窗口**。主窗口**有** `window.TavernHelper`（`src/function/index.ts` `initTavernHelperObject()` 在主窗口 `globalThis.TavernHelper = getTavernHelper()`），**无**全局 `eventOn`/`tavern_events`（仅 iframe predefine 注入，已 grep 实证）。
+  - **事件 = `SillyTavern.getContext().eventSource.on(...)`**（龙血玄黄插件模式同款，L624 MESSAGE_SENT / L942 GENERATION_AFTER_COMMANDS）。事件名用 `window.TavernHelper.tavern_events` 或 `getContext().eventTypes`。**这是唯一需要原生 eventSource 的部分——ADRG §2.5 明示豁免（限「收发送事件」一项）**。
+  - **效果层全走助手**：清洗子会话 `window.TavernHelper.generateRaw`；注入 `injectPrompts`；读/写消息 `getChatMessages`/`setChatMessages`；UI 主窗口 DOM 直接操作。
+  - **挂载点**：`CHAT_COMPLETION_PROMPT_READY`（首选，宿主 emit 后直接采用 eventData.chat）/ `GENERATE_AFTER_DATA`（备选，改 generate_data.prompt）；`MESSAGE_SENT` 仅记录；`GENERATION_AFTER_COMMANDS` 仅观测。
+  - **时序乙**：生成前事件 await 清洗，监听器 return promise；8s 硬超时，超时/失败放行原输入。
+  - 自检精简约 6 行；check 全绿 + build + push；文档同步；owner 傻瓜版验证步骤。
+- **原因**：owner 最终澄清；与龙血玄黄模式一致（插件形态安装、大量能力通过助手/脚本机制提供）；唯一同时满足「扩展安装 + 助手效果」的路径。

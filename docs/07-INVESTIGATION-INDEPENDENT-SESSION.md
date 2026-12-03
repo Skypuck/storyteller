@@ -1,7 +1,7 @@
 # 技术调查：为什么清洗完全没跑 + 独立会话清洗方案
 
 > 日期：2026-12-04 ｜ 优先级最高（owner 架构要求）
-> 状态：调查完成 → owner 已拍板三项取舍 → **已编码并 push**（见 §七/§八）。
+> 状态：调查完成 → owner 拍板三项 → 已编码 push（§七）→ **12-05 实测灰点跟进：generateRaw 钩子未被正常发送调用，需换真实挂载点（§九）**。
 
 ## 一、最新实测确认的问题
 - 浮层圆点**灰**（未清洗/未注入）、楼层下面无面板、**发送后直接进入模型回合、没有任何清洗发生**。
@@ -89,4 +89,39 @@
 - `generateRaw` 的 `ordered_prompts` 在用户的酒馆/助手版本上是否被接受。
 
 ---
-请回复「确认」或对上述 3 项取舍表态；确认后我开始编码。
+
+## 九、实测跟进（2026-12-05）：圆点灰，generateRaw 钩子没被调用 —— 真实发送链路
+
+### 9.1 现象
+- owner 实测：圆点**灰色、不动** → 拦截器（包装 `TavernHelper.generateRaw`）**从未被调用**。
+- 结论：酒馆正常聊天发送**不走 `generateRaw`**（那是自定义/静默生成接口），而是走主生成流程。
+
+### 9.2 证据链（读酒馆助手官方类型 + 龙血玄黄源码）
+- 助手 `@types/iframe/event.d.ts` 提供的生成前事件（按时间序）：
+  - `GENERATION_AFTER_COMMANDS`（`GENERATION_AFTER_COMMANDS`，签名含 `type, option{...}`）—— 生成前、Slash 命令处理后；
+  - `GENERATE_BEFORE_COMBINE_PROMPTS`（`() => void`）—— 提示词合并前；
+  - `GENERATE_AFTER_COMBINE_PROMPTS`（`(result: { prompt: string; dryRun: boolean }) => void`）—— 提示词合并后、**可改写 prompt**；
+  - `GENERATE_AFTER_DATA`（`(generate_data: { prompt: SendingMessage[] }, dry_run) => void`）—— 数据组装后；
+  - `CHAT_COMPLETION_PROMPT_READY`（`(event_data: { chat: SendingMessage[]; dryRun }) => void`）—— 聊天补全提示词就绪（可改 chat）。
+- 龙血玄黄（shujuku）真实做法：
+  - `plot-orchestrator.ts` 从 `options.user_input / prompt / injects[0].content` 取用户消息；
+  - `plot-send-event-gate.ts` `installPlotSendEventGate_ACU`：**包装宿主 eventSource.emit**，命中目标事件先 await 原 emit，再用 `redirectPlotSendEvent_ACU` 在下一任务**中止本次生成（抛 AbortError）**，然后携带规划结果重新发送 —— 这是「拦截后重生成」的可靠机制；
+  - `ai-gateway.ts` 用 `TavernHelper.generateRaw` 跑规划子会话，并把结果写回 `options.user_input`。
+- 结论：**`generateRaw` 适合做「子会话/静默快通道」，但不适合做「主聊天发送的拦截点」**。主发送要拦截，必须挂在事件（`GENERATE_AFTER_COMBINE_PROMPTS` / `GENERATE_AFTER_DATA` / `GENERATION_AFTER_COMMANDS`）或包装宿主 eventSource.emit 上。
+
+### 9.3 下一步（挂载点选择，待 owner 确认后实施）
+- 候选 A：**`GENERATE_AFTER_COMBINE_PROMPTS`** —— 拿到 `result.prompt`（合并后完整提示词字符串），可原地改写；事件回调需同步/短，否则阻塞生成。
+- 候选 B：**`GENERATE_AFTER_DATA`** —— 拿到 `generate_data.prompt`（SendingMessage[]，含用户消息项），可改该项 content 后放行。
+- 候选 C（龙血玄黄式）：包装 `eventSource.emit` + AbortError 中止 → 清洗 → 重发。
+- 均需**先探针**：在酒馆实际触发后打日志确认哪个事件真的到、签名是什么（owner 不看控制台，诊断也画进 UI）。
+
+### 9.4 新要求：楼层式对照 UI（狐忆式）
+- owner：「参考狐神抚预设的拦截方案和 UI —— 拦截后润色提示词，新增一个类似楼层的层：先显示原话，点下拉按钮查看润色后的提示词。」
+- 预设机制核实（reference/preset-v19.7.7-fox.json）：
+  - 「狐忆」= 长期记忆 system 注入；「狐裁」= 额外一次 API 的独立思考层（轻量模型思考、高性能模型正文）；
+  - 提示词中「润色边界」明确：只让动作/句子更顺，**不补**用户没写的心理/动机/后续；括号内设定视为高权重元指令；
+  - `<fox_memory>` / `<fox_selc>` 等结构化标签 + `{{setvar}}` 变量外部解析 —— 主模型只管正文，变量/状态交外部。
+- 对应 UI 设计：在聊天流插入**一个看起来像楼层的条目**，默认只显示**原话**；旁边一个下拉/展开按钮，点开显示**润色后的提示词** + 清洗判定 + 掷骰结果。
+
+### 9.5 待补充文档
+- 本次未成文结论已并入本 §九（真实链路证据、generateRaw 定位、正确挂载点候选、楼层式 UI 设计）；06 号方向文档维持主依赖结论不变。

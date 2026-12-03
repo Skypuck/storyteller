@@ -25,7 +25,7 @@
 - **待 owner 拍板**：架构选型（方式 A 助手脚本 vs 方式 B 扩展 + eventSource 豁免）。
 - **Dev 待办**（选型定后）：按 docs/08 结论修事件通道、改回 TavernHelper.generateRaw 清洗子会话、自检精简、docs/01/02 同步。
 
-**2026-12-05 更新（owner 已拍板）**：通道选 **B**（保留 ST 扩展通道 + `SillyTavern.getContext().eventSource` 收发送事件，ADR-018 明示豁免）；时序选 **乙**（生成前事件 await 清洗，监听器 return promise，8s 硬超时）。Dev 按此实现，Reviewer 按新路径核对验收清单第 ⑧ 条。
+**2026-12-05 更新（owner 已拍板，最终决定）**：通道选 **方案 A（酒馆助手脚本形态）** —— 运行在助手 iframe，用全局 eventOn / tavern_events / generateRaw（狐神抚同款），完全符合 §2.5，**不需要 eventSource 豁免（ADR-018 作废，以 ADR-019 为准）**；时序选 **乙**（生成前事件 await 清洗，监听器 return promise，8s 硬超时）。Dev 按 ADR-019 实现（README 改助手全局脚本安装、入口/事件/DOM 按 iframe 环境、DOM 走 parent.document），Reviewer 按新路径核对验收清单第 ⑧ 条。
 
 ---
 

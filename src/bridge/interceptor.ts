@@ -2,20 +2,20 @@
  * ============================================================================
  * 生成前提示词拦截器 — src/bridge/interceptor.ts
  * ----------------------------------------------------------------------------
- * **owner 2026-12-05 拍板：通道 B + 时序乙**（ADR-018）：
- *   - 通道：`SillyTavern.getContext().eventSource.on(...)`（主窗口唯一能收事件的通道；
- *     ADR-018 明示豁免 §2.5「不碰原生」，龙血玄黄同款；不再依赖全局 eventOn）。
+ * **owner 2026-12-05 最终拍板：方案 A + 时序乙**（ADR-019）：
+ *   - 通道：iframe 全局 `eventOn(tavern_events.MESSAGE_SENT, ...)`（助手脚本形态；
+ *     狐神抚同款 getFn 写法；ADR-019，无 §2.5 冲突、无豁免）。
  *   - 挂载点（Linger/Reviewer 口径）：
  *     · MESSAGE_SENT：**只记录发送意图**（提示词未组装、时序不可靠），不是改写点。
  *     · CHAT_COMPLETION_PROMPT_READY：**首选改写点**（宿主 emit 后直接采用 eventData.chat）。
  *     · GENERATE_AFTER_DATA：备选改写点（generate_data.prompt 数组）。
  *     · GENERATION_AFTER_COMMANDS：仅观测。
- *   - 时序（Investigator 实证 ST 1.19.1）：eventSource.emit 是 async、逐条 await 监听器
+ *   - 时序（Investigator 实证 ST 1.19.1）：助手 emit 是 async、逐条 await 监听器
  *     → **监听器必须 return promise**（不能 void），宿主才会等到改写完成。
  *   - **硬约束：监听器/cleanseMessageArray 必须始终 resolve**（绝不 reject 撒手），
  *     否则 `await emit(...)` 永久挂起，用户卡在「正在生成」。清洗 8s 硬超时兜底，
  *     超时/失败一律 resolve 回原输入（放行，不阻塞主模型）。
- * 铁律：除事件通道外一律走酒馆助手（AGENTS.md §2.5 + ADR-018 豁免）。
+ * 铁律：全程只走酒馆助手（AGENTS.md §2.5 + ADR-019）。
  * ============================================================================
  */
 
@@ -90,8 +90,8 @@ export function shouldSkipCleanse(text: string): boolean {
 }
 
 /**
- * 安装提示词拦截器（通道 B：eventSource，时序乙：await 清洗）。
- * @param channel 事件通道（B = createEventSourceChannel()）
+ * 安装提示词拦截器（方案 A：iframe 全局 eventOn，时序乙：await 清洗）。
+ * @param channel 事件通道（A = createIframeEventChannel()）
  * @param handler 清洗处理器
  * @param log 日志
  * @param onProbe 探针回调（UI 计数）

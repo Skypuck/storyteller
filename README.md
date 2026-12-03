@@ -8,14 +8,13 @@
 - SillyTavern **1.13.0** 及以上
 - **酒馆助手（JS-Slash-Runner / TavernHelper）** 扩展 —— **Storyteller 主依赖中间层，必须安装启用**（安装方法见其官方文档：https://n0vi028.github.io/JS-Slash-Runner-Doc/guide/关于酒馆助手/安装与更新.html）；不兼容/不降级到无助手的原生酒馆
 
-## 安装步骤（30 秒，二选一）
+## 安装步骤（30 秒）
 
-### 方式 A：酒馆扩展通道（推荐）
+### 方式（唯一）：酒馆助手全局脚本（推荐）
 
-1. 打开 SillyTavern，点顶栏 **扩展** 图标 → **安装扩展程序**
-2. 粘贴 `https://github.com/Skypuck/storyteller` → 安装并启用
-
-### 方式 B：酒馆助手全局脚本（CDN）
+> 方案 A（owner 2026-12-05 最终拍板）：引擎以**酒馆助手脚本**形态运行，
+> 运行在助手创建的 iframe 里，事件用 iframe 全局 `eventOn`，完全符合
+> 「只走酒馆助手」铁律，无需原生酒馆豁免。**不再走 ST 扩展通道安装。**
 
 1. 进入 **酒馆助手** 面板 → **全局脚本** → **新建脚本**
 2. 粘贴下面这一行，保存并启用：
@@ -25,6 +24,8 @@ import 'https://testingcf.jsdelivr.net/gh/Skypuck/storyteller/dist/narrative-eng
 ```
 
 3. 刷新酒馆页面（输入 `/reload-page` 回车，或 F5）
+
+> 旧版「ST 扩展通道安装（manifest.json）」已作废（主窗口没有 iframe 全局 eventOn，事件收不到）。
 
 ## 使用说明
 

@@ -37,18 +37,23 @@ Storyteller（酒馆扩展）在酒馆里「用户点发送 → 生成前」拦�
 
 **其次（第二层根因）：就算把事件挂上了，`message_sent` 这类「发送事件」在事件源里是 `SillyTavern.eventSource` 发的，助手的 `eventOn` 只是包了一层 `eventSource.on`。扩展模式想收酒馆事件，正确入口是 `SillyTavern.getContext().eventSource`（龙血玄黄、狐神抚都是这么收的），不是虚构的全局 eventOn。**
 
-**唯一/最可行挂载点结论（落到实现）**：
+**唯一/最可行挂载点结论（最终形态，owner 2026-12-05 拍板：方案 A + 时序乙）**：
 
 | 方案 | 可行性 | 依据 |
 |---|---|---|
-| **A. 扩展模式收 `SillyTavern.getContext().eventSource`（推荐，能真正收事件）** | ✅ 与龙血玄黄插件模式、狐神抚 getCtx() 完全一致；事件在「用户点发送」那一刻（`MESSAGE_SENT`）或「提示词组装后、发送前」（`GENERATE_AFTER_DATA` / `CHAT_COMPLETION_PROMPT_READY`）触发 | 龙血玄黄 `init.ts`；狐神抚 `getCtx()` |
-| B. 改走「酒馆助手脚本」通道（把 Storyteller 做成助手的一个脚本/前端） | ✅ 有全局 eventOn / tavern_events / generateRaw；但**不是现在的扩展通道**，需要换安装形态 | 助手 `predefine.js`、`script/iframe.ts` |
-| C. 包 `TavernHelper.generate`（不是 generateRaw）改写 options | ⚠️ 只拦「卡片/第三方主动调助手生成」的请求，**不拦用户点发送的主生成流程**；主聊天发送不走 generate/generateRaw | docs/07 §九实测 + 本取证 |
-| D. 包宿主 `eventSource.emit` + AbortError 中止重发（龙血玄黄「发送门」） | ⚠️ 复杂、侵入宿主事件源，仅当前两条路都不够时再上 | 龙血玄黄 `plot-send-event-gate.ts` |
+| **A. 改走「酒馆助手脚本」通道（owner 已拍板采用）** | ✅ 全局 eventOn / tavern_events / generateRaw 都在助手脚本 iframe 里（`predefine.js` 注入）；**完全符合 AGENTS.md §2.5**；狐神抚就是活样板 | 助手 `predefine.js`、`script/iframe.ts`、狐神抚预设 |
+| ~~B. 扩展模式收 `SillyTavern.getContext().eventSource`~~ | ❌ **作废**（owner 否决） | ADR-018 已作废，见 ADR-019 |
+| C. 包 `TavernHelper.generate`（不是 generateRaw）改写 options | ⚠️ 只拦「卡片/第三方主动调助手生成」的请求，**不拦用户点发送的主生成流程** | docs/07 §九实测 |
+| D. 包宿主 `eventSource.emit` + AbortError 中止重发（龙血玄黄「发送门」） | ⚠️ 复杂、侵入宿主事件源，方案 A 下不需要 | 龙血玄黄 `plot-send-event-gate.ts` |
 
-**给 Dev 的最短可行路径**：`main.ts` / `events.ts` 的事件注册入口从「取全局 `eventOn`」改成「取 `SillyTavern.getContext().eventSource`（`eventSource.on`）+ 事件名用 `eventTypes` 常量或官方枚举字符串」，挂 `GENERATE_AFTER_DATA`（拿到 `generate_data.prompt: SendingMessage[]` 原地改最后一条用户消息）或 `CHAT_COMPLETION_PROMPT_READY`（改 `event_data.chat`）。这两者在「提示词组装后、真正发送前」触发，且**可以原地改写消息数组**——正是「清洗 → 掷骰 → 改写 → 交给主模型」的挂点。`MESSAGE_SENT` 也在点发送那一刻触发，但那一刻消息已入 chat、主模型尚未组装提示词，适合「记录发送意图」不适合「改写输入」。注意：主模型组装提示词后 `GENERATE_AFTER_DATA` 仍可改 `prompt` 数组，但要在宿主读走之前同步改完（回调内同步执行，别 await 清洗）。
+**方案 A 正确实现路径（复核结论）**：
+1. **运行环境**：助手把脚本内容包进隐藏 iframe（`src/panel/script/iframe.ts` `createSrcContent`：`<script src=predefine_url> <script type=module>${content}</script>`；`Iframe.vue` `v-show="false"` 隐藏）。iframe 里 `window.eventOn` / `window.tavern_events` / `window.generateRaw` / `window.SillyTavern`（getter，含 `getContext().eventSource`）**全部可用**（`predefine.js` 注入）。
+2. **事件注册**：直接用 iframe 全局 `eventOn(tavern_events.MESSAGE_SENT, ...)`（狐神抚同款 `const eventOn = (...e) => getFn("eventOn")?.(...e)`）。**无需** `SillyTavern.getContext().eventSource`（但若需要它也已在 iframe window 上，`predefine.js` 注入了 `SillyTavern` getter）。
+3. **清洗子会话**：`TavernHelper.generateRaw`（对象成员，`predefine.js` 把 `window.parent.TavernHelper` 整个 merge 进 iframe window）或全局 `generateRaw`（`_bind` 注入）——**两种都在 iframe 里可用**；仍按 ADR-017「先对象成员 → 再全局回落」。
+4. **UI 挂载（关键，狐神抚实证）**：脚本 iframe 是隐藏的（`v-show="false"`），**所有 DOM 必须挂到父窗口**。狐神抚做法：`D = window.parent !== window ? window.parent : window; R = D.document;` 然后所有浮窗/面板 DOM 操作都走 `R`（`R.documentElement`、`R.getElementById`、`R.querySelector` 等）。Storyteller 的浮窗/楼层面板/设置窗必须同样改为操作 `parent.document`。
+5. **时序乙**：生成前事件（`CHAT_COMPLETION_PROMPT_READY` 首选 / `GENERATE_AFTER_DATA` 备选）回调里 await 清洗，监听器 return promise；8s 硬超时，超时/失败放行原输入。
 
-> ⚠️ 重要：以上「挂 eventSource」属于 **SillyTavern 原生事件源**（`SillyTavern.getContext().eventSource`），与 AGENTS.md §2.5「不读、不尊重、不兼容原生酒馆实现」存在**冲突**。但这是**当前架构（ST 扩展通道）下唯一能收到发送事件的事实路径**——助手在扩展模式下没有提供别的「发送前拦截」API（TavernHelper 对象上无 eventOn、无拦截钩子；injectPrompts 只能注入不能拦；generate/generateRaw 不覆盖主发送）。二选一：① 改架构把 Storyteller 变成助手脚本（走 iframe 全局 eventOn，完全合规 §2.5，但要重做安装形态与 UI 挂载）；② 保留扩展通道、接受「经 `SillyTavern.getContext().eventSource` 收事件」这一事实妥协并在 AGENTS.md / ADR 里明确豁免（龙血玄黄插件模式就是这么干的）。**本取证不替 owner 拍板，两条路都已给出证据。**
+**给 Dev 的最短可行路径（方案 A）**：把构建产物从「ST 扩展 manifest 通道」改为「助手全局脚本」（README 方式 B：`import 'https://.../narrative-engine.js'`）；入口不再走 `extension-entry.ts`（主窗口自启动），而是脚本内容本身在 iframe 里 `<script type=module>` 执行；事件用 iframe 全局 `eventOn`；DOM 全走 `parent.document`。
 
 ---
 

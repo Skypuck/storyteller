@@ -46,11 +46,11 @@
 
 ## 模块 E：事件系统与提示词拦截器（Event System & Interceptor）
 
-> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定 + **owner 拍板通道 B + 时序乙**）。
+> 新增（2026-12-05，docs/08/09 实证 + Linger 裁定 + **owner 最终拍板：方案 A + 时序乙**）。
 
-1. **事件注册（已定：通道 B）**：
-   - `SillyTavern.getContext().eventSource.on(...)`（主窗口唯一能收事件的通道；**ADR-018 明示豁免** §2.5；龙血玄黄同款）。
-   - 全局 `eventOn` 仅在助手脚本 iframe 存在（`src/iframe/predefine.js` 注入）；扩展主窗口没有 → 不用。
+1. **事件注册（已定：方案 A，iframe 全局 eventOn）**：
+   - `eventOn(tavern_events.MESSAGE_SENT, ...)` 等（狐神抚同款 `getFn` 写法；**ADR-019**，无 §2.5 冲突、无豁免）。
+   - 运行环境：助手把脚本装进隐藏 iframe（`predefine.js` 注入全局 eventOn / tavern_events / generateRaw / TavernHelper）。
 2. **事件职责（Linger 裁定）**：
    - `message_sent` —— **仅记录发送意图**（提示词未组装、时序不可靠；`getChatMessages(-1)` 可能拿到上一条）。
    - `chat_completion_prompt_ready` —— **首选改写点**（宿主 emit 后直接采用 `eventData.chat`）。
@@ -60,9 +60,10 @@
    - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
    - 清洗后**原地改写其 `content`**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
    - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
-   - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则 ST `await emit(...)` 永久挂起）；8s 硬超时，超时/失败 resolve 回原输入。
-4. **清洗子会话**：`TavernHelper.generateRaw`（**真实成员**，docs/08 最终版）→ `resolveGenerateRaw` 先对象成员、后全局（iframe 回落）；静默、无历史、ordered_prompts；来源写进自检区。
-5. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
+   - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则宿主 `await emit(...)` 永久挂起）；8s 硬超时，超时/失败 resolve 回原输入。
+4. **UI 挂载**：脚本 iframe 隐藏 → **所有 DOM 挂父窗口**（`src/bridge/dom-host.ts` 收口：`getHostDocument()`/`getHostWindow()`；狐神抚同款 `D = parent, R = D.document`）。
+5. **清洗子会话**：`TavernHelper.generateRaw`（**真实成员**，docs/08 最终版）→ `resolveGenerateRaw` 先对象成员、后全局（iframe 回落）；静默、无历史、ordered_prompts；来源写进自检区。
+6. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
 
 ## 模块 F：可视化诊断（Visuals / Self-Check）
 

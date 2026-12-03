@@ -21,8 +21,9 @@ import {
 import { TavernHelperLike, requireTavernHelper } from './tavern';
 import { CleanseError, runCleansingSession } from './cleanse-session';
 import { installPromptInterceptors, PromptInterceptHandle } from './interceptor';
-import { EVENTS } from './events';
-import { createEventSourceChannel } from './channel-eventsource';
+import { EVENTS, getGlobalFn } from './events';
+import { createIframeEventChannel } from './channel-iframe';
+import { isInScriptIframe } from './dom-host';
 
 /**
  * ============================================================================
@@ -309,8 +310,8 @@ export function startStorytellerBridge(
     }
   };
 
-  // —— 安装事件拦截（通道 B：eventSource，owner 拍板；时序乙：await 清洗）——
-  const channel = createEventSourceChannel();
+  // —— 安装事件拦截（方案 A：助手脚本 iframe 全局 eventOn；时序乙：await 清洗）——
+  const channel = createIframeEventChannel();
   intercept = installPromptInterceptors(
     channel,
     cleanseHandler,
@@ -327,10 +328,11 @@ export function startStorytellerBridge(
 
   // 事件源写进自检区（docs/09 §5.3：并入第一行；区分「注册失败」与「注册成功但不触发」）。
   const attached = intercept.attachedEvents();
+  const envLabel = isInScriptIframe() ? '助手脚本 iframe' : '主窗口/直载';
   if (attached.length === 0) {
-    setEventSource(`未挂上事件（${channel.describe()} 不可用）`);
+    setEventSource(`未挂上事件（${envLabel}；${channel.describe()} 不可用）`);
   } else {
-    setEventSource(`已挂 ${attached.length} 个事件（${channel.describe()}）：${attached.join(', ')}`);
+    setEventSource(`已挂 ${attached.length} 个事件（${envLabel} · ${channel.describe()}）：${attached.join(', ')}`);
   }
   renderOverlayNow('idle', null, '待机，发送消息开始清洗');
 
@@ -365,4 +367,11 @@ export function startStorytellerBridge(
   window.addEventListener('pagehide', () => {
     intercept?.uninstall();
   }, { once: true });
+}
+
+// 方案 A（owner 2026-12-05 最终拍板）：本 bundle 作为「酒馆助手脚本」加载即自启动。
+// 助手把脚本装进隐藏 iframe，这里在 iframe 环境（或直载页面）里幂等启动一次。
+// Node/测试环境无 window，不自动启动（由测试显式调 ensureBridgeStarted）。
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  ensureBridgeStarted();
 }

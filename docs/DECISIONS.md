@@ -170,6 +170,8 @@
 
 ## ADR-018：eventSource 豁免 —— ST 扩展通道下用 SillyTavern 原生 eventSource 收发送事件（owner 拍板，2026-12-05）
 
+> **⚠️ 已作废（2026-12-05 被 ADR-019 取代）**：owner 最终拍板改为方案 A（助手脚本形态），不再需要 eventSource 豁免。本条仅留档备查，不作为现行决策。
+
 - **背景**：ADR-015/016/017 曾试图「只用酒馆助手 API 收发送事件」，但 Investigator 取证（docs/08）确认：扩展通道（ST 扩展安装，主窗口）下助手**没有**提供发送前拦截 API——`TavernHelper` 无 `eventOn`，全局 `eventOn` 只在助手脚本 iframe 里存在（`src/iframe/predefine.js` 注入），`generate`/`generateRaw`/`injectPrompts` 都不覆盖主聊天发送。唯一能收到发送事件的路是 `SillyTavern.getContext().eventSource`（原生酒馆事件源，龙血玄黄插件模式同款）。
 - **决定**（owner 拍板「乙 + 通道 B」原文）：
   - **保留 ST 扩展安装通道（方式 B）**，不改为助手脚本形态。
@@ -178,3 +180,15 @@
   - 挂载点：`GENERATE_AFTER_DATA`（改 `generate_data.prompt` 消息数组）或 `CHAT_COMPLETION_PROMPT_READY`（改 `eventData.chat`，**首选**——宿主 emit 后直接采用 `eventData.chat`，并带 `throwIfAborted` 兜底）；`MESSAGE_SENT` 仅记录发送意图；`GENERATION_AFTER_COMMANDS` 仅观测。
   - 时序方案「乙」：在生成前事件里 **await 清洗**（监听器必须 `return` promise，让 emit 的 await 真正等到改写完成；当轮必生效，用户等几秒）；**保留 8s 硬超时**，超时/失败放行原输入。
 - **原因**：owner 拍板；这是扩展形态下唯一可行路径（证据见 docs/08 结论 + 事件时间窗章节）。此豁免必须写进 ADR，避免后续 Agent 误当「兼容原生」扩大化。
+
+## ADR-019：通道最终选型 = 酒馆助手脚本形态（方案 A）+ 时序乙（owner 最终拍板，2026-12-05，取代 ADR-018）
+
+- **背景**：owner 先拍「通道 B（扩展 + eventSource 豁免）」，随即**最终拍板改为方案 A**（原话转达：「通道 = 酒馆助手脚本（方案 A）：改成助手脚本形态，运行在助手创建的 iframe 环境里，用 iframe 全局 eventOn / tavern_events / generateRaw（狐神抚同款路径）。完全符合 AGENTS.md 主依赖酒馆助手铁律，不需要原生 eventSource 豁免」）。ADR-018 作废。
+- **决定**（以本条为准，取代 ADR-018）：
+  - **安装形态改为「酒馆助手全局脚本」**（README 方式 B：`import 'https://.../narrative-engine.js'`），不再走 ST 扩展 manifest 通道。运行环境 = 助手创建的隐藏 iframe。
+  - **事件通道 = iframe 全局 `eventOn`**（`tavern_events.MESSAGE_SENT` 等；狐神抚同款 `getFn` 写法）。**不需要、不使用** `SillyTavern.getContext().eventSource` —— 无 §2.5 冲突、无豁免。
+  - **挂载点**：`CHAT_COMPLETION_PROMPT_READY`（改 `eventData.chat`，首选）/ `GENERATE_AFTER_DATA`（改 `generate_data.prompt`，备选）；`MESSAGE_SENT` 仅记录发送意图；`GENERATION_AFTER_COMMANDS` 仅观测。
+  - **时序乙**：生成前事件里 **await 清洗**，监听器 return promise；8s 硬超时，超时/失败放行原输入。
+  - **清洗子会话**：`TavernHelper.generateRaw`（iframe 里对象成员与全局都有；先对象成员 → 再全局回落，来源写自检）。
+  - **UI 挂载**：脚本 iframe 隐藏（`v-show="false"`），所有 DOM 走 `parent.document`（狐神抚 `D = window.parent; R = D.document` 同款）。
+- **原因**：owner 最终拍板；方案 A 完全符合 AGENTS.md §2.5「只走助手、不碰原生」，无需豁免；狐神抚为同形态活样板。

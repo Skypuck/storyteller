@@ -70,7 +70,6 @@ function renderEntry(entry: { id: string; kind: string; label: string; value?: u
  * @param state 面板条目列表状态。
  */
 export function renderResultPanel(containerId: string, state: PanelState): void {
-  if (typeof document === 'undefined') return;
   const container = ensureContainer(containerId);
   if (!container) return;
 

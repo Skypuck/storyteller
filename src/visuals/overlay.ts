@@ -99,7 +99,7 @@ export function renderOverlay(
   inject?: { ok: boolean | null; chars: number; rollLabel: string },
   selfCheck?: SelfCheckState | null,
 ): void {
-  if (typeof document === 'undefined') return;
+  // 方案 A（助手 iframe）：DOM 一律经 ensureContainer 收口到宿主文档。
   const container = ensureContainer(containerId);
   if (!container) return;
 

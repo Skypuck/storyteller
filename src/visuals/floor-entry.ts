@@ -1,4 +1,5 @@
 import { ensureContainer } from './containers';
+import { getHostDocument } from '../bridge/dom-host';
 import { CleansedJudgment } from '../pipeline/types';
 import { DiceResult } from '../kernel/types';
 
@@ -120,7 +121,12 @@ export function mountFloorEntry(
   data: FloorEntryData,
   containerId = 'storyteller-floor-entry',
 ): string {
-  if (typeof document === 'undefined') return '无 DOM';
+  let doc: Document;
+  try {
+    doc = getHostDocument();
+  } catch {
+    return '无 DOM';
+  }
 
   const holder = ensureContainer(containerId);
   if (!holder) return '无容器';
@@ -142,13 +148,13 @@ export function mountFloorEntry(
   }
 
   // ② 聊天容器末尾（仍看起来像一条消息）
-  const chat = document.getElementById('chat');
+  const chat = doc.getElementById('chat');
   if (chat) {
     chat.appendChild(holder);
     return '已挂聊天区末尾';
   }
 
   // ③ 兜底 body
-  document.body.appendChild(holder);
+  doc.body.appendChild(holder);
   return '降级 body';
 }

@@ -78,7 +78,6 @@ export function renderSettingsWindow(
   onClose: () => void,
   containerId: string = SETTINGS_WINDOW_CONTAINER_ID,
 ): void {
-  if (typeof document === 'undefined') return;
   const container = ensureContainer(containerId);
   if (!container) return;
   if (!state.visible) {

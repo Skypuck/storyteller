@@ -31,7 +31,7 @@
 
 **4. 提示词集中管理（§2.4）——通过。** `src/prompts/cleanse.ts`、`d20-inject.ts` 集中存放；未发现硬编码散落。
 
-**5. 主依赖酒馆助手（§2.5）——存在事实冲突，需要 owner 拍板（重点）。** 当前实现确实**没有**碰原生 `eventSource`（一直用虚构的全局 `eventOn`），表面符合 §2.5；但取证结论（docs/08）表明：**在 ST 扩展通道（主窗口）下，唯一能收到发送事件的路径是 `SillyTavern.getContext().eventSource`（原生事件源）**，而助手没有为主窗口提供发送前拦截 API。这构成「要么改架构（变成助手脚本走 iframe 全局 eventOn）、要么豁免 eventSource（龙血玄黄同款）」的二选一。**这条必须 owner/ADR 定，Dev 不要自行二选一。**
+**5. 主依赖酒馆助手（§2.5）——冲突已化解（owner 最终拍板方案 A，2026-12-05）。** 曾发现：ST 扩展通道（主窗口）下助手无发送前拦截 API，唯一收事件路径是原生 `SillyTavern.getContext().eventSource`（与 §2.5 冲突）。owner 最终拍板**改走方案 A（酒馆助手脚本形态）**：运行在助手 iframe，用全局 eventOn / tavern_events / generateRaw，**完全符合 §2.5、无需豁免**（ADR-018 作废，以 ADR-019 为准）。§2.5 冲突条目**关闭**。
 
 **5b. 时序可行性（第二条待拍板项，2026-12-05 Investigator 取证补充）——「异步清洗赶不上同步窗口」在 ST 1.19.1 上不成立。** Reviewer 曾担忧「监听器里 await 清洗，改写会发生在主模型读走之后」；取证推翻了这一前提：ST 的 `eventSource.emit` 是 `async` 且**逐条 `await` 监听器**，宿主调用点也 `await emit`。因此监听器里 `return` 一个 promise（await 清洗）**可行，宿主会等它 resolve**。问题从「技术上能不能」变为「要不要让用户多等这几秒」——纯体验取舍。证据：
    - `public/lib/eventemitter.js`：`EventEmitter.prototype.emit = async function (event) { ... await listeners[i].apply(this, args); ... }`（逐条 await；注意 `emitAndWait` 是**不 await** 的同步版，ST 生成流程用 async `emit`）；
@@ -39,7 +39,7 @@
    - `public/script.js` L4037：`await eventSource.emit(event_types.CHAT_COMPLETION_PROMPT_READY, eventData); prompt = eventData.chat;` 之后**直接采用** eventData.chat，并带 `eventAbortController.signal.throwIfAborted()` 兜底。
    - 因此**改写点首选 `CHAT_COMPLETION_PROMPT_READY`**（宿主直接采用 eventData.chat），`GENERATION_AFTER_COMMANDS` 仅观测。
    - **两条硬约束（实现必须遵守）**：① 必须硬超时（现有 8s）——监听器永不 resolve 会冻结整条发送链（龙血玄黄 `init.ts` L142/L651 注释实证）；② 超时/失败一律放行原输入。
-   - 三选一真实含义（owner 拍板中）：甲 = MESSAGE_SENT 预启动清洗 + 生成前事件同步套用（未就绪放行，当轮零等待、下一轮才生效）；乙 = 生成前事件直接 await 清洗（当轮必生效、用户要等几秒）；丙 = 甲+乙兜底（可加等待上限）。
+   - **（2026-12-05 最终拍板）**：owner 选定**方案 A（助手脚本形态）+ 时序乙**。事件通道改为 iframe 全局 eventOn（狐神抚同款），**不再走 eventSource**；时序乙 = 生成前事件 await 清洗、监听器 return promise、8s 硬超时。ADR-018 作废，以 ADR-019 为准。
 
 **6. 自检区条目——存在冗余（见五），建议精简。**
 

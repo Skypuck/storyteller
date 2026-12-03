@@ -41,7 +41,19 @@ export const PanelStateSchema = z.object({
 });
 export type PanelState = z.infer<typeof PanelStateSchema>;
 
-/** 浮层状态：可见性 / 进行中状态 / 条目列表（含难度设置）/ 难度配置 / 注入状态。 */
+/** 自检面板数据（肉眼诊断，owner 不看控制台）。 */
+export interface SelfCheckState {
+  /** 助手是否可用。 */
+  tavernHelper: boolean;
+  /** 已注册事件 + 触发次数。 */
+  events: Array<{ event: string; count: number }>;
+  /** 最近一次事件 payload 摘要。 */
+  lastPayload: string;
+  /** 状态机：待清洗 / 已触发 / 已改写 / 失败。 */
+  stateMachine: string;
+}
+
+/** 浮层状态：可见性 / 进行中状态 / 条目列表 / 难度配置 / 注入状态 / 自检。 */
 export const OverlayStateSchema = z.object({
   visible: z.boolean(),
   status: z.enum(['idle', 'cleansing', 'done', 'error']),
@@ -53,6 +65,12 @@ export const OverlayStateSchema = z.object({
     ok: z.boolean().nullable(),
     chars: z.number().int().nonnegative(),
     rollLabel: z.string(),
+  }).optional(),
+  selfCheck: z.object({
+    tavernHelper: z.boolean(),
+    events: z.array(z.object({ event: z.string(), count: z.number().int().nonnegative() })),
+    lastPayload: z.string(),
+    stateMachine: z.string(),
   }).optional(),
 });
 export type OverlayState = z.infer<typeof OverlayStateSchema>;

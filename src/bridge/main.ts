@@ -11,7 +11,7 @@ import {
   renderSettingsWindow,
 } from '../visuals/settings-window';
 import { mountFloorEntry, FloorEntryData } from '../visuals/floor-entry';
-import { OverlayState } from '../visuals/types';
+import { OverlayState, SelfCheckState } from '../visuals/types';
 import {
   BridgeConfig,
   DEFAULT_BRIDGE_CONFIG,
@@ -157,7 +157,27 @@ export function startStorytellerBridge(
     renderSettings();
   };
 
-  // —— 浮层（状态点 + 难度设置） ——
+  // —— 自检状态（肉眼诊断，owner 不看控制台）——
+  let selfCheck: SelfCheckState = {
+    tavernHelper: true,
+    events: [],
+    lastPayload: '',
+    stateMachine: '待清洗',
+  };
+  const eventCounts = new Map<string, number>();
+  const bumpEvent = (event: string, payloadSummary: string): void => {
+    eventCounts.set(event, (eventCounts.get(event) ?? 0) + 1);
+    selfCheck = {
+      ...selfCheck,
+      events: [...eventCounts.entries()].map(([e, count]) => ({ event: e, count })),
+      lastPayload: payloadSummary,
+    };
+  };
+  const setStateMachine = (s: string): void => {
+    selfCheck = { ...selfCheck, stateMachine: s };
+  };
+
+  // —— 浮层（状态点 + 难度设置 + 自检）——
   const renderOverlayNow = (status: OverlayState['status'], stepLabel: string | null, statusText: string): void => {
     const overlay: OverlayState = {
       visible: true,
@@ -170,8 +190,16 @@ export function startStorytellerBridge(
       difficulty: liveConfig.difficulty,
       targetDC: liveConfig.targetDC,
       inject: cleanseStatus,
+      selfCheck,
     };
-    renderOverlay(overlay, vizConfig.overlayContainerId, handleDifficultyChange, openSettings, cleanseStatus);
+    renderOverlay(
+      overlay,
+      vizConfig.overlayContainerId,
+      handleDifficultyChange,
+      openSettings,
+      cleanseStatus,
+      selfCheck,
+    );
   };
 
   function handleDifficultyChange(difficulty: 0 | 1 | 2, targetDC: number): void {
@@ -219,6 +247,7 @@ export function startStorytellerBridge(
         targetDC: liveConfig.targetDC,
       });
       lastCleansedInput = outcome.writeBackText;
+      setStateMachine('已改写');
       cleanseStatus = {
         ok: true,
         chars: outcome.writeBackText.length,
@@ -247,6 +276,7 @@ export function startStorytellerBridge(
       console.debug('[Storyteller] 清洗完成 →', cleanseStatus.rollLabel, `(${cleanseStatus.chars} 字)`);
       return { cleansed: true, rawInput, finalInput: outcome.writeBackText, sourceEvent };
     } catch (err) {
+      setStateMachine('失败');
       cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };
       renderOverlayNow('error', null, '清洗失败，已放行原输入');
       console.warn('[Storyteller] 清洗失败，放行原输入:', String(err));
@@ -267,7 +297,19 @@ export function startStorytellerBridge(
   };
 
   // —— 安装事件拦截（真正的主发送链路）——
-  intercept = installPromptInterceptors(th, cleanseHandler, (m) => console.debug(m));
+  intercept = installPromptInterceptors(
+    th,
+    cleanseHandler,
+    (m) => console.debug(m),
+    (rec) => {
+      // 每次事件触发都更新计数与 payload 摘要（owner 发一句话后可见是否触发）。
+      bumpEvent(rec.event, rec.detail);
+      if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data') {
+        setStateMachine('已触发，待清洗');
+        renderOverlayNow('idle', null, '事件已触发，清洗进行中…');
+      }
+    },
+  );
 
   (globalThis as Record<string, unknown>)[STORYTELLER_RUNTIME_KEY] = {
     version: STORYTELLER_VERSION,

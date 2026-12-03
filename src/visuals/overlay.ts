@@ -1,4 +1,4 @@
-import { OverlayState, DifficultyChangeHandler } from './types';
+import { OverlayState, DifficultyChangeHandler, SelfCheckState } from './types';
 import { describeEntry } from './entries';
 import { ensureContainer } from './containers';
 import { enableDrag } from './drag';
@@ -97,6 +97,7 @@ export function renderOverlay(
   onChange: DifficultyChangeHandler,
   onOpenSettings?: () => void,
   inject?: { ok: boolean | null; chars: number; rollLabel: string },
+  selfCheck?: SelfCheckState | null,
 ): void {
   if (typeof document === 'undefined') return;
   const container = ensureContainer(containerId);
@@ -117,6 +118,22 @@ export function renderOverlay(
       ? '清洗: 未生效，已直通原输入'
       : '清洗: 待清洗';
 
+  // 自检区（肉眼诊断，owner 不看控制台）。
+  const selfCheckHtml = selfCheck
+    ? `
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #3a4152">
+        <div style="font-weight:600;margin-bottom:4px">自检</div>
+        <div style="font-size:12px;color:#cfd6e6;line-height:1.6">
+          <div>助手：${selfCheck.tavernHelper ? '<span style="color:#7bd88f">有</span>' : '<span style="color:#ff7b72">无</span>'}</div>
+          <div>状态：${escapeHtml(selfCheck.stateMachine)}</div>
+          <div style="margin-top:4px">事件触发次数：</div>
+          ${selfCheck.events.length === 0 ? '<div style="color:#ff7b72">（还没有注册到事件）</div>' : selfCheck.events.map((e) => `<div>· ${escapeHtml(e.event)}：${e.count} 次</div>`).join('')}
+          <div style="margin-top:4px">最近一次事件收到：</div>
+          <div style="color:#9ecbff;white-space:pre-wrap;font-size:11px">${escapeHtml(selfCheck.lastPayload || '(无)')}</div>
+        </div>
+      </div>`
+    : '';
+
   container.innerHTML = `
     <div style="${FLOAT_STYLE}">
       <div data-st-drag-handle style="display:flex;justify-content:space-between;align-items:center">
@@ -128,6 +145,7 @@ export function renderOverlay(
         <span>${injectLine}</span>
       </div>
       ${genericHtml}
+      ${selfCheckHtml}
       ${difficultyHtml}
     </div>`;
 

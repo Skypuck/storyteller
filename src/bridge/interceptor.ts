@@ -49,6 +49,9 @@ export interface ProbeRecord {
   detail: string;
 }
 
+/** 探针回调：每次事件触发时通知（供 UI 计数/摘要）。 */
+export type ProbeListener = (record: ProbeRecord) => void;
+
 export interface PromptInterceptHandle {
   /** 卸载所有监听。 */
   uninstall: () => void;
@@ -99,6 +102,7 @@ export function installPromptInterceptors(
   th: TavernHelperLike,
   handler: CleanseHandler,
   log: (msg: string) => void = () => undefined,
+  onProbe?: ProbeListener,
 ): PromptInterceptHandle {
   const records: ProbeRecord[] = [];
   const attached: string[] = [];
@@ -108,9 +112,11 @@ export function installPromptInterceptors(
 
   // 探针：记录事件触发事实（不做改写，仅观测）。
   const record = (event: string, detail: string): void => {
-    records.push({ event, at: Date.now(), detail });
+    const rec: ProbeRecord = { event, at: Date.now(), detail };
+    records.push(rec);
     if (records.length > 50) records.shift();
     log(`[Storyteller][探针] ${event} 触发：${detail}`);
+    onProbe?.(rec);
   };
 
   const attach = (eventName: string, listener: (payload: unknown) => void): void => {

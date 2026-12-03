@@ -3,19 +3,17 @@
  * 事件通道契约 — src/bridge/channel-types.ts
  * ----------------------------------------------------------------------------
  * 依据：docs/08-API-FACTS-TAVERNHELPER.md + docs/09-ARCHITECTURE-AUDIT.md
- *      + owner 2026-12-05 拍板（通道 B + 时序乙）+ ADR-018。
+ *      + owner 2026-12-05 **最终**拍板（方案 A + 时序乙）+ ADR-019。
  *
- * 两种实现：
- *   - 方式 A：channel-iframe.ts（助手脚本形态，全局 eventOn）→ 完全符合 AGENTS.md §2.5
- *   - 方式 B：channel-eventsource.ts（ST 扩展形态，SillyTavern.getContext().eventSource）
- *             → **owner 拍板的现行方案**，ADR-018 明示豁免 §2.5，龙血玄黄同款
+ * 现行实现：channel-iframe.ts（助手脚本 iframe 全局 eventOn，完全符合 AGENTS.md §2.5）。
+ * channel-eventsource.ts 已作废（ADR-018 被取代），仅留档，不引用。
  * 本契约把「注册/卸载/自述」收口，让 interceptor.ts 与 main.ts 不关心底层通道。
  *
- * 时序事实（Investigator 实证，ST 1.19.1）：
- *   public/lib/eventemitter.js：emit 本身是 async，对每条监听器**逐条 await**
- *   （`await listeners[i].apply(...)`）→ 监听器**返回 promise 即被等到**（时序方案「乙」）。
- *   public/script.js L4037：`await eventSource.emit(CHAT_COMPLETION_PROMPT_READY, eventData)`
- *   之后**直接 `prompt = eventData.chat`** → 这是最干净的改写点。
+ * 时序事实（Investigator 实证，ST 1.19.1，仍有效）：
+ *   助手事件源 emit 是 async、逐条 await 监听器（`await listeners[i].apply(...)`）
+ *   → 监听器**返回 promise 即被等到**（时序方案「乙」）。
+ *   public/script.js L4037：`await emit(CHAT_COMPLETION_PROMPT_READY, eventData)` 之后
+ *   直接 `prompt = eventData.chat` → 这是最干净的改写点。
  * ============================================================================
  */
 
@@ -34,7 +32,7 @@ export interface OnOptions {
 /** 事件通道。 */
 export interface EventChannel {
   /** 通道类型（自检区显示）。 */
-  readonly kind: 'iframe-eventOn' | 'st-eventSource';
+  readonly kind: 'iframe-eventOn';
   /** 当前环境是否可用（决定能否注册）。 */
   isAvailable(): boolean;
   /** 人类可读描述（自检区显示：事件源：XXX）。 */

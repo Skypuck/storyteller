@@ -19,9 +19,9 @@ import type { EventChannel, EventHandler } from './channel-types';
 function stubChannel(): TestChannel {
   const listeners = new Map<string, Array<EventHandler>>();
   const channel: EventChannel = {
-    kind: 'st-eventSource',
+    kind: 'iframe-eventOn',
     isAvailable: () => true,
-    describe: () => '测试 stub eventSource',
+    describe: () => '测试 stub iframe eventOn',
     on(eventName: string, handler: EventHandler): boolean {
       const arr = listeners.get(eventName) ?? [];
       arr.push(handler);
@@ -97,7 +97,7 @@ describe('getGlobalFn / registerEvent — 保留兼容探测', () => {
   });
 });
 
-describe('installPromptInterceptors — 通道 B（eventSource）挂载与改写', () => {
+describe('installPromptInterceptors — 方案 A（iframe eventOn）挂载与改写', () => {
   it('挂上核心事件（MESSAGE_SENT / CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA / GENERATION_AFTER_COMMANDS）', () => {
     const channel = stubChannel();
     const handle = installPromptInterceptors(channel, okHandler('X'));

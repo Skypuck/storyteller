@@ -12,10 +12,29 @@
  * ============================================================================
  */
 
+/** chat 消息（getChatMessages 返回结构，docs/08 实证）。 */
+export interface ChatMessageLike {
+  message_id: number;
+  name?: string;
+  role?: string;
+  is_hidden?: boolean;
+  message: string;
+}
+
+/** getChatMessages 的筛选选项（@types/function/chat_message.d.ts）。 */
+export interface GetChatMessagesOptions {
+  role?: 'system' | 'assistant' | 'user';
+  hide_state?: 'all' | 'hidden' | 'unhidden';
+  include_swipes?: boolean;
+}
+
 /** 酒馆助手对外暴露的能力子集（与官方 @types/function/index.d.ts 对齐）。 */
 export interface TavernHelperLike {
-  // chat_message
-  readonly getChatMessages: (range: unknown) => Array<{ message_id: number; role: string; message: string }>;
+  // chat_message（docs/08：玩家原话的唯一可靠来源；第二参为筛选选项）
+  readonly getChatMessages: (
+    range: unknown,
+    options?: GetChatMessagesOptions,
+  ) => ChatMessageLike[];
   readonly getLastMessageId: () => number;
   // displayed_message
   readonly retrieveDisplayedMessage: (message_id: number) =>

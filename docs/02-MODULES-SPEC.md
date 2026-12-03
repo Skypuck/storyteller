@@ -60,8 +60,10 @@
 3. **消息数组改写契约**：
    - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
    - **取文本兼容两形态**：`messageText` = `content ?? mes`（prompt 数组用 `{role, content}`；chat 数组如 PROMPT_READY 的 `eventData.chat` 用 `{is_user, mes}`）；写回 `setMessageText` 两边都写。
-   - **取证可见性（Linger 取证版）**：`lastReadInput()` 暴露最近一次实际送洗的输入；自检区新增「本次读到的输入」行；探针 detail 记录数组结构摘要（`arrayShape`：每条 role/content/mes 长度）+ 用户消息位置 + 读到的输入前 20 字——owner 一眼看到拿到了什么。
-   - **MESSAGE_SENT 缓存**：PROMPT_READY 时 chat 数组可能还没有用户消息（实测拿不到）→ MESSAGE_SENT（消息已入 chat）时 `getChatMessages(-1)` 读并缓存，PROMPT_READY/GENERATE_AFTER_DATA 数组取不到用缓存兜底（只读取缓存，不做清洗等待）。
+   - **玩家原话唯一可靠来源 = ST chat 数组**（docs/08 最终版，Investigator 取证）：`getChatMessages(range, { role:'user', hide_state:'unhidden' })` 返回 `{message_id, role, message, is_hidden}`；**prompt 数组没有玩家原话**（只有 role/content，注入模板也标 role:user，区分不了）。
+   - **三级取法**（按 docs/08）：一级 = MESSAGE_SENT 锚点 chat_id（ST script.js L5917 回调参数即 chat 数组下标，最可靠）精确取这条；二级 = `getChatMessages(-1, {role:'user', hide_state:'unhidden'})` 最新用户楼；三级 = 都没有 → 直通不阻塞。
+   - **写回目标**：prompt 数组里最后一条 role:user（承载最终提示词，改它即改发给模型）；`setMessageText` content/mes 双写。
+   - **取证可见性**：自检区显示「本次读到的输入」+ 来源标注（「MESSAGE_SENT 锚点 #id」/「最新用户楼」/「未取到」）；`lastReadInput()` / `lastReadSource()` 暴露；探针 detail 记录数组摘要 + 读到的输入前 20 字。
    - 清洗后**原地改写其文本**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
    - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
    - **preferLast 接线**：改写事件注册时传 `{ preferLast: true }` → `eventMakeLast`（保证改写最后跑、不被后续监听器覆盖），取不到回落 `eventSource.on`。

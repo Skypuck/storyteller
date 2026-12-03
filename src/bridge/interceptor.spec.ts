@@ -52,7 +52,12 @@ function stubChannel(): TestChannel {
 // EventChannel 类型没有 emit，测试用扩展
 type TestChannel = EventChannel & { emit: (event: string, ...args: unknown[]) => Promise<void> };
 
-const thMock = { getChatMessages: () => [{ message: '我尝试撬门', role: 'user' }] };
+const thMock = {
+  getChatMessages: (
+    _range: unknown,
+    _options?: { role?: string; hide_state?: string },
+  ) => [{ message_id: 7, message: '我尝试撬门', role: 'user' }],
+};
 
 function okHandler(finalInput: string) {
   return vi.fn(
@@ -125,7 +130,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     expect(attached).toContain('GENERATION_AFTER_COMMANDS');
   });
 
-  it('chat_completion_prompt_ready（首选改写点）改写最后一条用户消息，且 emit await 等到完成', async () => {
+  it('chat_completion_prompt_ready（首选改写点）改写 prompt 数组里最后一条用户消息，且 emit await 等到完成', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = okHandler('润色后');
     installPromptInterceptors(channel, thMock, handler);
@@ -134,8 +139,9 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       { role: 'user', content: '原话' },
     ];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    // 原话来自 thMock.getChatMessages（「我尝试撬门」），写回 prompt 数组最后一条 user
+    expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
     expect(chat[1].content).toBe('润色后');
-    expect(handler).toHaveBeenCalledWith('原话', 'chat_completion_prompt_ready');
   });
 
   it('generate_after_data（备选改写点）同样可改写', async () => {
@@ -246,13 +252,13 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     );
     installPromptInterceptors(channel, thMock, handler);
 
-    // 首选事件拿到 chat 数组
+    // 首选事件（原话来自 thMock =「我尝试撬门」）
     const chat = [{ role: 'user', content: '原话' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    expect(chat[0].content).toBe('洗过-原话');
+    expect(chat[0].content).toBe('洗过-我尝试撬门');
     expect(handler).toHaveBeenCalledTimes(1);
 
-    // 备选事件拿到另一个数组（从原始 chat 重建，原话不带标记）——同一原话，应跳过
+    // 备选事件——同一原话（handledRaws 键 =「我尝试撬门」），应跳过
     const prompt = [{ role: 'user', content: '原话' }];
     await channel.emit('generate_after_data', { prompt, dry_run: false });
     expect(handler).toHaveBeenCalledTimes(1);
@@ -282,7 +288,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     expect(handler).toHaveBeenCalledTimes(2);
   });
 
-  it('取证版：MESSAGE_SENT 缓存用户输入，PROMPT_READY 数组取不到时用缓存兜底', async () => {
+  it('取证版：MESSAGE_SENT 记录锚点 chat_id，PROMPT_READY 用它从 chat 数组精确取原话', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = vi.fn(
       async (raw: string): Promise<InterceptOutcome> => ({
@@ -293,26 +299,27 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       }),
     );
     const handle = installPromptInterceptors(channel, thMock, handler);
-    // message_sent：getChatMessages(-1) 读到「我尝试撬门」并缓存
+    // message_sent：记录 chat_id=5（锚点）；thMock.getChatMessages(5) 返回「我尝试撬门」
     await channel.emit('message_sent', 5);
-    // PROMPT_READY：chat 数组里用户消息 content 为空（占位）→ 用缓存兜底
+    // PROMPT_READY：原话从 chat 数组按锚点取到「我尝试撬门」
     const chat = [{ role: 'user', content: '' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
     expect(handle.lastReadInput()).toBe('我尝试撬门');
-    // 写回：数组里用户消息文本被改写
+    // 写回：prompt 数组里用户消息被改写
     expect(chat[0].content).toBe('洗过-我尝试撬门');
   });
 
-  it('取证版：lastReadInput 暴露最近一次读到的输入（空时为空）', async () => {
+  it('取证版：lastReadInput 暴露最近一次读到的输入（来自 chat 数组）', async () => {
     const channel = stubChannel() as TestChannel;
     const handle = installPromptInterceptors(channel, thMock, okHandler('Y'));
     expect(handle.lastReadInput()).toBe('');
     await channel.emit('chat_completion_prompt_ready', { chat: [{ role: 'user', content: 'abc' }], dryRun: false });
-    expect(handle.lastReadInput()).toBe('abc');
+    // 原话来自 thMock.getChatMessages（「我尝试撬门」），不是 prompt 数组的 abc
+    expect(handle.lastReadInput()).toBe('我尝试撬门');
   });
 
-  it('数组里用户消息为空时，用 getChatMessages(-1) 兜底读最新文本', async () => {
+  it('原话来自 chat 数组（getChatMessages），prompt 数组只作写回目标', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = vi.fn(
       async (raw: string): Promise<InterceptOutcome> => ({
@@ -322,15 +329,14 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
         sourceEvent: 'x',
       }),
     );
-    // thMock.getChatMessages 返回 [{ message: '我尝试撬门', role: 'user' }]
     installPromptInterceptors(channel, thMock, handler);
-    // chat 数组里用户消息 content 为空（占位）→ 应兜底拿到「我尝试撬门」去清洗
+    // prompt 数组里用户消息 content 是占位（空），原话仍从 chat 取到「我尝试撬门」
     const chat = [{ role: 'user', content: '' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
   });
 
-  it('PROMPT_READY 的 chat 消息用 mes 字段（chat 数组形态）也能读到', async () => {
+  it('原话来自 chat 数组（getChatMessages），即使 prompt 数组是 mes 形态也写回 mes', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = vi.fn(
       async (raw: string): Promise<InterceptOutcome> => ({
@@ -341,10 +347,11 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       }),
     );
     installPromptInterceptors(channel, thMock, handler);
+    // prompt 数组用 mes 形态（chat 数组形态），原话仍从 chat 取（「我尝试撬门」），写回 mes
     const chat = [{ is_user: true, mes: '我翻过围墙' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
-    expect(handler).toHaveBeenCalledWith('我翻过围墙', 'chat_completion_prompt_ready');
-    expect(chat[0].mes).toBe('洗过-我翻过围墙');
+    expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
+    expect(chat[0].mes).toBe('洗过-我尝试撬门');
   });
 });
 

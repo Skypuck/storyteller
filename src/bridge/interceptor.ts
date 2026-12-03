@@ -84,6 +84,8 @@ export interface PromptInterceptHandle {
   lastHitEvent: () => string | null;
   /** 最近一次清洗实际读到的用户输入（取证：自检区/楼层条目可见）。 */
   lastReadInput: () => string;
+  /** 最近一次读入的来源标注（「MESSAGE_SENT 锚点 #id」/「最新用户楼」/「未取到」）。 */
+  lastReadSource: () => string;
 }
 
 /** 我们写回的文本里带的标记，避免二次清洗（幂等）。 */
@@ -110,14 +112,19 @@ export function shouldSkipCleanse(text: string): boolean {
 /**
  * 安装提示词拦截器（ADR-020：eventSource 收事件，时序乙：await 清洗）。
  * @param channel 事件通道（createEventSourceChannel()）
- * @param th 酒馆助手（用于 raw 为空时 getChatMessages(-1) 兜底读最新用户文本）
+ * @param th 酒馆助手（取玩家原话：getChatMessages 带 role/hide_state 筛选；MESSAGE_SENT 锚点）
  * @param handler 清洗处理器
  * @param log 日志
  * @param onProbe 探针回调（UI 计数）
  */
 export function installPromptInterceptors(
   channel: EventChannel,
-  th: { getChatMessages?: (range: unknown) => Array<SendingMessageLike & { message?: string }> },
+  th: {
+    getChatMessages: (
+      range: unknown,
+      options?: { role?: 'system' | 'assistant' | 'user'; hide_state?: 'all' | 'hidden' | 'unhidden' },
+    ) => Array<{ message_id: number; name?: string; role?: string; is_hidden?: boolean; message: string }>;
+  },
   handler: CleanseHandler,
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
@@ -133,13 +140,14 @@ export function installPromptInterceptors(
    */
   const handledRaws = new Set<string>();
   /**
-   * 本回合用户输入缓存（Linger 取证版）：MESSAGE_SENT 时读 getChatMessages(-1) 缓存；
-   * PROMPT_READY / GENERATE_AFTER_DATA 时数组取不到就用它兜底。
-   * 由 MESSAGE_SENT 更新，其他事件只读。
+   * 最近一次 MESSAGE_SENT 回调给的 chat_id（docs/08：消息在 chat 数组的下标，最可靠锚点）。
+   * 生成前事件用它从 chat 数组精确取玩家本轮原话。
    */
-  let cachedUserInput = '';
+  let lastSentChatId = -1;
   /** 最近一次实际送洗的输入（取证可见）。 */
   let lastReadInputText = '';
+  /** 最近一次读入来源（取证可见）。 */
+  let lastReadSourceText = '';
 
   /** 数组结构摘要（取证：owner 一眼看到实际结构）。 */
   const arrayShape = (arr: unknown): string => {
@@ -166,28 +174,36 @@ export function installPromptInterceptors(
     onProbe?.(rec);
   };
 
-  /** 从 getChatMessages(-1) 读最新用户消息（MESSAGE_SENT 时可用；返回 null 表示无）。 */
-  const readLatestUserMessage = (): string => {
+  /**
+   * 取玩家本轮原话（docs/08 三级取法，唯一可靠来源 = ST chat 数组）：
+   *   一级：MESSAGE_SENT 锚点 chat_id（精确取这条，ST 直接告诉你下标）；
+   *   二级：getChatMessages(-1, {role:'user', hide_state:'unhidden'}) 最新用户楼；
+   *   三级：都没有 → 返回 ''（调用方直通不阻塞）。
+   * 排除预设注入模板：模板在 prompt 数组（role:user 无法区分），chat 数组带 role/hide_state，
+   * 且注入的「叙述者/系统」消息不会出现在过滤后的 role==='user' 结果里。
+   */
+  const fetchUserInput = (): { text: string; source: string } => {
     try {
-      const last = th.getChatMessages?.(-1);
-      if (!Array.isArray(last)) return '';
-      // 从后往前找用户消息（-1 可能返回最近若干条，最后的不一定是用户）
-      for (let i = last.length - 1; i >= 0; i--) {
-        const msg = last[i];
-        if (!msg) continue;
-        if (msg.role === 'user' || msg.is_user === true) {
-          const text = typeof msg.message === 'string' ? msg.message : (typeof msg.mes === 'string' ? msg.mes : '');
-          if (text.trim().length > 0) return text;
+      // 一级：MESSAGE_SENT 锚点 chat_id（ST script.js L5917 回调参数即 chat 数组下标）
+      if (lastSentChatId >= 0) {
+        const byId = th.getChatMessages(lastSentChatId, { role: 'user', hide_state: 'unhidden' });
+        if (Array.isArray(byId) && byId.length > 0 && typeof byId[0].message === 'string') {
+          const t = byId[0].message.trim();
+          if (t.length > 0) return { text: t, source: `MESSAGE_SENT 锚点 #${lastSentChatId}` };
         }
       }
-      // 没找到用户消息，取最后一条任意文本
-      const lastMsg = last[last.length - 1];
-      if (lastMsg && typeof lastMsg.message === 'string' && lastMsg.message.trim().length > 0) {
-        return lastMsg.message;
+      // 二级：最新用户楼
+      const latest = th.getChatMessages(-1, { role: 'user', hide_state: 'unhidden' });
+      if (Array.isArray(latest) && latest.length > 0) {
+        // 取 message_id 最大（最后一条）
+        const lastMsg = latest[latest.length - 1];
+        if (lastMsg && typeof lastMsg.message === 'string' && lastMsg.message.trim().length > 0) {
+          return { text: lastMsg.message.trim(), source: `最新用户楼 #${lastMsg.message_id ?? '?'}` };
+        }
       }
-      return '';
+      return { text: '', source: '未取到' };
     } catch {
-      return '';
+      return { text: '', source: '未取到（异常）' };
     }
   };
 
@@ -209,44 +225,25 @@ export function installPromptInterceptors(
   };
 
   /**
-   * 核心：改写消息数组里的最后一条用户消息。
+   * 核心：取玩家原话（chat 数组三级取法）→ 清洗 → 写回 prompt 数组里的用户消息。
    * **必须始终 resolve**（绝不 reject）——ST 的 await emit() 会等监听器返回的 promise；
    * 任何失败路径都记录后 resolve 回原输入，绝不挂住发送链（Reviewer 验收第 4 条）。
+   * docs/08：prompt 数组里没有玩家原话（只有 role/content，注入模板也标 role:user）；
+   * 唯一可靠来源是 ST chat 数组。
    */
   const cleanseMessageArray = async (arr: unknown, eventName: string): Promise<void> => {
     try {
       const shape = arrayShape(arr);
-      if (!Array.isArray(arr) || arr.length === 0) {
-        record(eventName, `消息数组不是数组或为空（${shape}），跳过`);
-        return;
-      }
-      const list = arr as SendingMessageLike[];
-      const idx = findLastUserIndex(list);
-      let raw = idx >= 0 ? messageText(list[idx]) : '';
-      // 取证：记录数组里用户消息的实际状态（owner 一眼看到结构）。
-      const userShape = idx >= 0
-        ? `#${idx} role=${list[idx].role ?? '?'} is_user=${list[idx].is_user === true ? 'true' : '?'} content=${typeof list[idx].content === 'string' ? `${list[idx].content?.length}字` : (list[idx].content === undefined ? '无此字段' : '非字符串')} mes=${typeof list[idx].mes === 'string' ? `${list[idx].mes?.length}字` : (list[idx].mes === undefined ? '无此字段' : '非字符串')}`
-        : '未找到用户消息';      
-      // 兜底顺序：数组 → 本回合缓存（message_sent 已读）→ getChatMessages(-1) 现读。
-      if (raw.trim().length === 0 && cachedUserInput.trim().length > 0) {
-        raw = cachedUserInput;
-      }
+      const { text: raw, source } = fetchUserInput();
       if (raw.trim().length === 0) {
-        raw = readLatestUserMessage();
-      }
-      if (raw.trim().length === 0) {
-        record(eventName, `数组 ${shape}；用户消息 ${userShape}；缓存空；getChatMessages 也空 → 拿不到输入`);
+        record(eventName, `chat 数组未取到玩家原话（${source}）；prompt 数组 ${shape}；直通不阻塞`);
         return;
       }
       lastReadInputText = raw;
-      if (idx < 0) {
-        record(eventName, `数组 ${shape} 未定位用户消息，用缓存/最新兜底：『${raw.slice(0, 20)}…』`);
-      } else {
-        record(eventName, `数组 ${shape}；用户 ${userShape}；读到的输入：『${raw.slice(0, 20)}${raw.length > 20 ? '…' : ''}』`);
-      }
+      lastReadSourceText = source;
+      record(eventName, `玩家原话取自 ${source}：『${raw.slice(0, 20)}${raw.length > 20 ? '…' : ''}』（${raw.length} 字）；prompt 数组 ${shape}`);
       if (shouldSkipCleanse(raw)) return;
-      // 幂等：本回合已对这句原话洗过（可能是首选事件洗的）→ 备选直接跳过，
-      // 不重复调 LLM、不重复改写（Linger 留意 1）。
+      // 幂等：本回合已对这句原话洗过（可能是首选事件洗的）→ 备选直接跳过。
       if (handledRaws.has(raw)) {
         record(eventName, `同一原话本回合已清洗过，跳过（幂等）`);
         return;
@@ -258,21 +255,23 @@ export function installPromptInterceptors(
 
       inFlight = true;
       try {
-        record(eventName, `找到用户消息（${raw.length} 字）`);
         const outcome = await handler(raw, eventName);
         if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
-          if (idx >= 0) {
-            setMessageText(list[idx], outcome.finalInput);
+          // 写回目标：prompt 数组里最后一条 role:user（此时它承载的是最终提示词，改它即改发给模型）。
+          const list = Array.isArray(arr) ? (arr as SendingMessageLike[]) : [];
+          const writeIdx = findLastUserIndex(list);
+          if (writeIdx >= 0) {
+            setMessageText(list[writeIdx], outcome.finalInput);
             handledRaws.add(raw);
             // 防御集合无限增长：只保留最近 20 条
             if (handledRaws.size > 20) {
               const oldest = handledRaws.values().next().value;
               if (typeof oldest === 'string') handledRaws.delete(oldest);
             }
-            record(eventName, `已改写用户消息 → ${outcome.finalInput.length} 字`);
+            record(eventName, `已改写 prompt 数组 #${writeIdx} → ${outcome.finalInput.length} 字`);
           } else {
-            // 兜底取到的消息不在数组里（idx<0）：无法原地改写，仅记录清洗结果。
-            record(eventName, `清洗完成但未在数组定位到用户消息，无法原地改写（兜底 ${outcome.finalInput.length} 字）`);
+            // prompt 数组没有 role:user 可改（异常）：仅记录清洗结果，不阻塞。
+            record(eventName, `清洗完成但 prompt 数组无可写用户消息（${shape}），无法改写（结果 ${outcome.finalInput.length} 字）`);
           }
         } else {
           record(eventName, `未改写（${outcome.error ?? '直通原输入'}）`);
@@ -283,8 +282,8 @@ export function installPromptInterceptors(
         inFlight = false;
       }
     } catch (err) {
-      // 防御：连数组结构都异常时也 resolve（放行原输入）
-      record(eventName, `消息数组异常，放行原输入：${String(err)}`);
+      // 防御：连结构都异常时也 resolve（放行原输入）
+      record(eventName, `处理异常，放行原输入：${String(err)}`);
     }
   };
 
@@ -294,14 +293,16 @@ export function installPromptInterceptors(
   //   此监听器是同步的（不返回 promise），不参与时序乙。
   attach(EVENTS.MESSAGE_SENT, (...args) => {
     const id = typeof args[0] === 'number' ? (args[0] as number) : null;
-    // 新一回合：清空幂等集合与缓存（上一回合的原话不应阻止本回合清洗）。
+    // 新一回合：清空幂等集合（上一回合的原话不应阻止本回合清洗）。
     handledRaws.clear();
-    cachedUserInput = readLatestUserMessage();
+    // docs/08：MESSAGE_SENT 回调参数 = chat_id（消息在 chat 数组的下标，最可靠锚点）；
+    // 生成前事件用它从 chat 数组精确取这条玩家原话。
+    lastSentChatId = id ?? -1;
     record(
       EVENTS.MESSAGE_SENT,
-      cachedUserInput
-        ? `发送意图 id=${String(id ?? '(未知)')}；已缓存用户输入：『${cachedUserInput.slice(0, 20)}${cachedUserInput.length > 20 ? '…' : ''}』`
-        : `发送意图 id=${String(id ?? '(未知)')}；getChatMessages 未读到用户文本（缓存空）`,
+      id !== null
+        ? `发送意图 chat_id=${String(id)}（已记录锚点，生成前用它取原话）`
+        : '发送意图（未拿到 chat_id，走最新用户楼回落）',
     );
   });
 
@@ -345,5 +346,6 @@ export function installPromptInterceptors(
     probe: () => [...records],
     lastHitEvent: () => lastHit,
     lastReadInput: () => lastReadInputText,
+    lastReadSource: () => lastReadSourceText,
   };
 }

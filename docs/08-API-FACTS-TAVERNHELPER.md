@@ -252,6 +252,100 @@ eventAbortController.signal.throwIfAborted();  // ← 监听器内抛 AbortError
 
 ---
 
+## 如何可靠定位「玩家本轮真正发出的那一条消息」（2026-12-05 owner 探针实测后新增）
+
+### 背景：owner 探针数据揭示的坑
+
+提示词消息数组（`generate_data.prompt`，chat-completion 路径）实测长这样（9 条，多条 `role:user`）：
+```
+#0 role=system  content=13614字（系统提示）
+#1 role=user 228字    #2 role=user 44字    #3 role=system 18字
+#4 role=user 11字    #5 role=user 10字    #6 role=user 53字
+#7 role=user 12字    #8 role=user 117字  is_user=? 读不到  mes=无此字段
+```
+- **坑 1**：SendingMessage（`generate_data.prompt` 的元素）**只有 `{role, content}`，没有 `is_user` / `mes` / `name` / `message_id`**（owner 探针 `#8 is_user=? mes=无此字段` 正是此因；`setOpenAIMessages` 也只产出 role/content）。**不能靠数组元素的字段判定玩家消息**。
+- **坑 2**：多条 `role:user` 里混有**预设注入的模板文本**（如「玩家要求开始本回合，未声明叶云的具体行动…」——117 字那条就是注入的，不是玩家原话）。
+- **坑 3**：本轮玩家消息**可能在提示词数组里**（`MESSAGE_SENT` 在 `chat.push(message)` 之后触发，L5917，此时消息已入 chat；提示词组装读 chat），但**位置不一定是最后一条**（可能被注入/其他消息挤在后面），也不一定以 `role:user` 形式出现（`extra.type === system_message_types.NARRATOR` 会变 role=system）。
+
+### 结论：不要在 `generate_data.prompt` 里找玩家消息，去 chat 数组找
+
+**`generate_data.prompt` 是给模型的最终提示词，不是聊天记录**；玩家本轮原话的**唯一可靠来源是 ST 的 chat 数组**（`getChatMessages` 返回的结构带 `role` / `is_hidden` / `message_id` / `message`）。
+
+### 判定依据（哪个字段可靠）
+
+| 字段 | 在 chat 数组（getChatMessages 返回） | 在提示词数组（generate_data.prompt） | 判定可靠性 |
+|---|---|---|---|
+| `is_user` | ❌ getChatMessages 不返回（返回 `role`，`role==='user'` 等价） | ❌ 不存在（只有 role/content） | 用 `role==='user'` 在 chat 数组可靠 |
+| `role` | ✅ `'system'|'assistant'|'user'` | ✅ 有 | chat 数组 `role==='user'` 可靠；提示词数组不可靠（注入也可标 user） |
+| `message_id` | ✅ 有 | ❌ 没有 | 只 chat 数组有 |
+| `name` | ✅ 有 | ❌ 没有 | chat 数组有，可辅助 |
+| `is_hidden` | ✅ 有 | ❌ 没有 | chat 数组可过滤隐藏 |
+
+### 三级取法（给 Dev，明确优先级 + 依据）
+
+**第一级：`TavernHelper.getChatMessages(-1, { role: 'user', hide_state: 'unhidden' })`**
+- 签名（@types/function/chat_message.d.ts）：`getChatMessages(range, { role?, hide_state?, include_swipes? })`，`-1` = 最新楼层；`role:'user'` 只筛用户；`hide_state:'unhidden'` 排除隐藏。
+- 返回 `ChatMessage[]`，取**最后一条**（`message_id` 最大的）。这就是玩家本轮发的原话（`MESSAGE_SENT` 后必然已在 chat，见 L5917）。
+- **依据**：`MESSAGE_SENT` 在 `chat.push(message)` 之后触发；`getChatMessages` 读 chat 数组（助手 chat_message.ts 用模块级 `chat`）。
+
+**第二级（第一级取到的是注入模板时的排除）**：对取到的文本做**模板排除**——玩家原话的特征：短、是自然语言第一人称/行动指令；注入模板的特征：以「玩家要求…」「玩家说…」「（…）」等第三人称预设句式开头、常含系统性套话。但**这不是可靠判定**，所以真正的可靠排除是：
+- **优先取 `getChatMessages(-1)`（不带 role 筛选）的最后一条**，若它是 `role==='user'` 且非隐藏，就用它（这就是本轮最新楼层）；若最新楼层是 assistant（续写/regenerate 场景），则向前找最近的 `role==='user'`。
+- **不要**用 `generate_data.prompt` 里的任何一条（它混注入）。
+
+**第三级（兜底）：事件参数 `message_sent` 的 message_id**
+- `MESSAGE_SENT` 回调参数是 `chat_id`（`public/script.js` L5917 `await eventSource.emit(MESSAGE_SENT, chat_id)`）——**它指向消息在 chat 数组的下标**。用它 `getChatMessages(chat_id)` 精确取这一条，**最可靠**（直接由 ST 告诉你是哪条）。
+- 但注意：`MESSAGE_SENT` 是「仅记录发送意图」事件，用来**缓存 message_id**（在 `MESSAGE_SENT` 回调里记下 `lastSentChatId`），到 `CHAT_COMPLETION_PROMPT_READY` / `GENERATE_AFTER_DATA` 时用这个 id 从 chat 数组取原话。
+
+**推荐实现**：
+```
+// MESSAGE_SENT 回调：记录本轮玩家消息的 chat 下标（最可靠锚点）
+let lastSentChatId = -1;
+eventSource.on('message_sent', (chat_id) => { lastSentChatId = chat_id; });
+
+// 生成前事件（CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA）：取玩家原话
+const raw = lastSentChatId >= 0
+  ? getChatMessages(lastSentChatId, { role: 'user', hide_state: 'unhidden' })[0]?.message  // 第一级：精确锚点
+  : getChatMessages(-1, { role: 'user', hide_state: 'unhidden' }).at(-1)?.message;         // 第二级：最新用户楼
+if (!raw) return;  // 直通，不阻塞
+// 清洗 raw → 写回
+```
+
+### 模板排除（可靠做法）
+
+预设注入模板文本**无法用文本特征可靠排除**（它也是 role:user 的合法消息）。真正可靠的排除是**位置 + 锚点**：
+1. 用 `lastSentChatId`（MESSAGE_SENT 给的 chat 下标）**精确指向玩家本轮那条**，不猜；
+2. 若没锚点，用 `getChatMessages(-1)` 的最新用户楼（`role==='user'`），它就是 chat 数组最后一条用户消息——注入模板通常不在 chat 数组（它在提示词组装时被塞进 prompt），所以**从 chat 数组取天然排除注入模板**。
+3. `message_sent` 的 `chat_id` 若与 `getChatMessages(-1)` 的 message_id 不一致（续写/regenerate），以锚点为准。
+
+### 结论（给死，不模棱两可）
+
+**问题不是「从数组里挑哪条」，而是「这个数组不承载玩家本句的区分信息」。**原因是一个静态可证的事实链（ST v1.19.1）：
+
+1. `generate_data.prompt`（chat-completion）= `setOpenAIMessages(coreChat)`（`public/script.js` L4834），而 `coreChat = chat.filter(...)`（L4496）——**它是 chat 数组的副本，确实包含玩家本句**。
+2. 但 `coreChat` 里同时含**注入项**：`coreChat.splice(..., 0, { mes: jailbreak, is_user: true })`（L4757）、`alignmentMessage = { mes: ..., is_user: true }`（L4826）等。
+3. `setOpenAIMessages` 把它们统一转成 `{role, content}`（不保留 `is_user` / `mes` / `name` / `message_id`）——**这就是 owner 探针里 `#8 is_user=? mes=无此字段` 的根因**。
+4. 所以转成 SendingMessage 后，**玩家本句与注入模板在结构上完全同构**（都是 `{role:'user', content}`），无任何字段可区分。
+
+**给死的两条路（优先顺序严格）**：
+- **主路（唯一可靠 = chat 数组，不猜）**：`getChatMessages(lastSentChatId)`（用 `MESSAGE_SENT` 给的 chat 下标精确锁）或 `getChatMessages(-1, { role:'user', hide_state:'unhidden' })`。chat 数组的 `ChatMessage` 带 `message_id` / `role` / `is_hidden`，天然能区分玩家消息；且**注入模板（jailbreak / alignment / 预设注入）不在 chat 数组**（它们在 prompt 组装时加入 `coreChat`，不写回 chat），**从 chat 数组取天然排除注入**。
+- **不可用路（明确排除）**：`generate_data.prompt` / `eventData.chat` 的任何一条。**不是「挑错了」，是这个数组根本没有区分玩家本句的字段**。即使位置看似最后一条也不能用（可能是注入模板，如 owner 实测的 117 字那条）。
+
+**因此 Dev 的实现约束（硬）**：清洗输入**必须**来自 `getChatMessages`（chat 数组），**禁止**从 `generate_data.prompt` 猜。写回时再改 `generate_data.prompt` / `eventData.chat` 里对应那条（因为那是宿主真正会发的数组）——但**读取原话与写回必须解耦**：读用 chat 数组（有锚点），写用提示词数组（找相同内容的那条改写，或按 role 位次改写）。
+
+### 写回对象的实际难点（重要，Dev 必读）
+
+chat 数组取到的原话 `mes` **不一定等于** `generate_data.prompt` 里的 content——因为 `coreChat` 在转 SendingMessage 前对 `mes` 做了处理（ST v1.19.1 `public/script.js` L4501-4529）：
+- `getRegexedString(message, USER_INPUT, ...)`（L4506）——如果用户装了正则（狐神抚预设带大量「杀八股」正则），玩家原话**会被改写**；
+- `appendFileContent`（L4507）、追加 media title（L4521）、追加 reasoning（L4532-4553）。
+
+**因此不能靠「内容相等」在 prompt 数组里找目标条**。可实现的写回方案（按可靠度）：
+
+1. **最可靠：改 chat 数组（`setChatMessages`）**——但必须在 **chat 数组被读取组装之前**。`MESSAGE_SENT` 后消息已入 chat，若此时同步把该楼 `message` 改成清洗后文本，后续组装自然带上。**但清洗是异步的（LLM 要几秒），MESSAGE_SENT 时还没出结果**——所以只能在生成前事件里改，而那时 coreChat 已构造完。
+2. **生成前事件里改 prompt 数组**（`eventData.chat` / `generate_data.prompt`）：**用位置镇定**而非内容匹配——玩家本句在 chat-completion 数组里通常是**倒数第一条 role:'user'**（除非有注入项排在后面）。保守做法：从数组末尾向前找 `role:'user'` 且 `content` 与清洗前原话「高度相似」（包含原话前 10 个字 / 长度接近）的那条，命中则改写；命中不了就**放弃本轮（直通）」并自检标注「未定位到写回目标」。
+3. **修正认知：`CHAT_COMPLETION_PROMPT_READY` 滞在 `generateRawData`（L4037）和 `prepareOpenAIMessages`（`openai.js` L1619）两处都发**——后者就是主聊天路径，`eventData.chat` 就是 `chatCompletion.getChat()` 的结果（最终发给模型的合并数组），且修改后 `return [chat, ...]` 会带回。**所以 PROMPT_READY 在主聊天是有效的、且比 GENERATE_AFTER_DATA 更早**（先 PROMPT_READY 后 GENERATE_AFTER_DATA）；两者改的是同一批 prompt 的不同阶段副本，**建议只用其中一个（PROMPT_READY）避免双重改写**。
+
+---
+
 ## 仍未核实 / 需要实测确认
 
 1. **本取证基于源码静态阅读**，未在真实酒馆运行。`SillyTavern.getContext().eventSource.on('generate_after_data', cb)` 在当前用户酒馆版本（ST ≥1.13.0）确实派发、回调签名确实 `(generate_data, dry_run)` —— 需要 owner 在酒馆控制台跑一行验证（或按自检区计数验证）。

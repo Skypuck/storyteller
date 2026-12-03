@@ -323,7 +323,11 @@ export function startStorytellerBridge(
       bumpEvent(rec.event, rec.detail);
       // 取证：把最近一次实际读到的用户输入同步进自检区。
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data') {
-        selfCheck = { ...selfCheck, lastReadInput: intercept?.lastReadInput() ?? '' };
+        selfCheck = {
+          ...selfCheck,
+          lastReadInput: intercept?.lastReadInput() ?? '',
+          lastReadSource: intercept?.lastReadSource() ?? '',
+        };
       }
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data' || rec.event === 'message_sent') {
         setStateMachine('已触发，待清洗');

@@ -57,6 +57,8 @@ export interface SelfCheckState {
   generateRawSource?: 'tavernHelper' | 'global' | 'missing';
   /** 最近一次清洗实际读到的用户输入（取证：一眼看到拿到了什么）。 */
   lastReadInput?: string;
+  /** 最近一次读入来源标注（「MESSAGE_SENT 锚点 #id」/「最新用户楼」/「未取到」）。 */
+  lastReadSource?: string;
 }
 
 /** 浮层状态：可见性 / 进行中状态 / 条目列表 / 难度配置 / 注入状态 / 自检。 */

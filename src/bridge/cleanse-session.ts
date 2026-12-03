@@ -11,6 +11,7 @@ import {
   composeCleansedUserInput,
 } from '../prompts/cleanse';
 import { TavernHelperLike } from './tavern';
+import { getGlobalFn } from './events';
 
 /**
  * ============================================================================
@@ -114,10 +115,14 @@ export async function runCleansingSession(
   rawInput: string,
   options: CleanseSessionOptions,
 ): Promise<CleanseOutcome> {
-  if (typeof th.generateRaw !== 'function') {
-    throw new Error('酒馆助手未提供 generateRaw，无法运行独立清洗会话。');
+  void th; // 不再从 TavernHelper 取 generateRaw（它不在上面，见 docs/07 §十）
+  const rawGen = getGlobalFn('generateRaw') as
+    | ((c: GenerateRawConfigLike) => Promise<unknown>)
+    | undefined;
+  if (typeof rawGen !== 'function') {
+    throw new Error('未找到全局 generateRaw，无法运行独立清洗会话（请确认已安装酒馆助手）。');
   }
-  const callGenerate = th.generateRaw.bind(th) as (c: GenerateRawConfigLike) => Promise<unknown>;
+  const callGenerate = rawGen.bind(null) as (c: GenerateRawConfigLike) => Promise<unknown>;
 
   const config: GenerateRawConfigLike = {
     user_input: buildCleanseUserPrompt(rawInput),

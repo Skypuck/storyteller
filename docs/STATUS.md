@@ -8,6 +8,7 @@
 - **前提（owner 方向纠正）**：Storyteller 主依赖**酒馆助手（JS-Slash-Runner / TavernHelper）**，用户必须安装酒馆助手；不做原生酒馆兼容、不设降级分支（见 `docs/06-DIRECTION-TAVERN-HELPER-FIRST.md`）。
 - `npm run check`（tsc --noEmit + vitest run）全绿：**73 个单元测试通过**。
 - `npm run build` 成功：双 bundle（根 `index.js` 约 91 KB）。
+- **事件与清洗子会话都改走全局函数（父窗口/window），不再用 TavernHelper 上不存在的 eventOn/generateRaw**（见 docs/07 §十/§十一）。
 
 ## 已完成模块
 | 模块 | 位置 | 说明 |
@@ -35,6 +36,7 @@
 | **楼层式对照层** | `src/visuals/floor-entry.ts` | 聊天流插入「像楼层的条目」：默认显示原话，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断；挂楼层 → 聊天区 → body 三级 |
 | **肉眼自检面板** | `src/visuals/overlay.ts` + `src/bridge/main.ts` | 浮窗显示：助手有/无、已注册事件 + 每事件触发次数、最近一次 payload 摘要、状态机（待清洗/已触发/已改写/失败）；**事件注册结果（成功/失败）**；发一句话即可区分 A/B/C/D 四类问题 |
 | **全局事件注册（关键修复）** | `src/bridge/events.ts` + `interceptor.ts` | **eventOn 不在 TavernHelper 上**，是父窗口/window 的全局函数（狐神抚实证）；`getGlobalFn` 逐级取 → `registerEvent` 挂载；挂点最前端优先 `message_sent` → `chat_completion_prompt_ready`/`generate_after_data` → `GENERATION_AFTER_COMMANDS` |
+| **全局 generateRaw（清洗子会话）** | `src/bridge/cleanse-session.ts` | `generateRaw` 同样不在 TavernHelper 上；改走 `getGlobalFn("generateRaw")`（狐神抚 ssGenerateRaw 同款），失败放行原输入 |
 
 ## 里程碑 1 交付内容（与任务书 03 对应）
 - [x] 工程脚手架与 `npm run build` / `npm run check` 脚本

@@ -178,3 +178,32 @@ ge = e(t.MESSAGE_SENT, (...) => { ... });
 - `tavern.ts`：从 `TavernHelperLike` **移除 eventOn**（它不属于 TavernHelper 接口）。
 - 自检区新增「事件注册：成功（…）/ 失败」——刷新即可区分「注册失败」与「注册成功但不触发」。
 - 单测 70 → 73（全局事件系统 + MESSAGE_SENT 拦截）；check 全绿，build 双产物正常。
+
+---
+
+## 十一、方向再调整（2026-12-05，owner 指示）：放弃官方事件定义，直接用助手可用 API
+
+### 11.1 owner 指示
+「不要优先尊重官方事件定义。优先使用能够直接用的酒馆助手的 API」——
+不再拘泥官方 ST 事件该怎么定义；优先用酒馆助手（TavernHelper / JS-Slash-Runner）里现成能直接调用的接口。
+
+### 11.2 实际核实的助手可用 API（均来自官方类型 + 参考项目源码，非凭印象）
+| API | 位置 | 作用 / 时机 | 证据来源 |
+|---|---|---|---|
+| `eventOn`（全局函数） | 父窗口 / window | 监听酒馆事件（`message_sent` 点发送即触发等） | 狐神抚 `getFn("eventOn")`；官方 iframe/event.d.ts `declare function eventOn` |
+| `tavern_events`（全局常量） | 父窗口 / window | 事件名字典（MESSAGE_SENT / GENERATE_AFTER_DATA / CHAT_COMPLETION_PROMPT_READY…） | 狐神抚 `getFn("tavern_events")`；官方 iframe/event.d.ts |
+| `generateRaw`（全局函数） | 父窗口 / window | 静默子会话（自定义 ordered_prompts / custom_api / should_silence / max_chat_history）——**清洗子会话主通道** | 狐神抚 `ssGenerateRaw` → `getFn("generateRaw")`；官方 function/generate.d.ts |
+| `generate`（全局/TavernHelper 均有） | 父窗口 / window + TavernHelper | 用当前预设生成 | 官方 function/index.d.ts |
+| `getChatMessages` | TavernHelper | 读消息（MESSAGE_SENT 时拿刚发的用户文本） | 狐神抚 `getFn("getChatMessages")`；官方 |
+| `getLastMessageId` | TavernHelper | 最新楼层号 | 狐神抚 |
+| `injectPrompts` / `uninjectPrompts` | TavernHelper | 注入提示词（可选展示层） | 官方 |
+| `setChatMessages` / `createChatMessages` | TavernHelper | 改写/创建消息（可把清洗结果写回楼层） | 官方 |
+| `triggerSlash` | TavernHelper | 执行 slash 命令 | 官方 |
+
+关键事实：**狐神抚的拦截是「全局 eventOn 监听 message_sent + 全局 generateRaw 静默清洗 + getChatMessages 读消息」，清洗子会话与事件都走全局函数**。
+
+### 11.3 本次落地调整
+- `cleanse-session.ts`：`generateRaw` 从 `TavernHelper.generateRaw`（不存在）改为 **`getGlobalFn("generateRaw")`**（全局，狐神抚同款）；失败抛错由调用方放行原输入。
+- 事件注册继续走 `events.ts` 的 `registerEvent`（全局 eventOn）。
+- 挂载点保持 `message_sent` 最前端（狐神抚实证的发送时钩子）+ 提示词组装事件改消息数组。
+- 单测 73 全绿；自检区显示事件注册成功/失败 + 每事件触发计数。

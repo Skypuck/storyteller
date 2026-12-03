@@ -142,3 +142,15 @@
   - 自检区新增**事件注册结果**（成功列出事件名 / 失败提示），刷新即区分「注册失败」与「注册成功但不触发」。
   - 不采用龙血玄黄的 `SillyTavern.getContext().eventSource.on`（原生酒馆，违 AGENTS.md §2.5）。
 - **原因**：事件注册位置弄错，后面所有链路（探针、清洗、改写、UI）都无从谈起；先用镜像实证把注册打通，才能让自检从「全灰」变为可区分。
+
+---
+
+## ADR-016：放弃官方事件定义路线，优先用酒馆助手现成可用的 API（全局函数）
+
+- **背景**：owner 指示「不要优先尊重官方事件定义。优先使用能够直接用的酒馆助手的 API」。上一轮虽把事件改成全局 eventOn 注册，但清洗子会话仍走 `TavernHelper.generateRaw`（同样不在 TavernHelper 上），且官方事件定义思路易再绕。
+- **决定**（证据见 docs/07 §十一，狐神抚预设内嵌脚本实证）：
+  - **事件监听**：`registerEvent`（全局 `eventOn`，父窗口 → window → globalThis 逐级取），挂 `message_sent`（点发送最前端）→ `chat_completion_prompt_ready` / `generate_after_data`（改消息数组）→ `GENERATION_AFTER_COMMANDS`（观测）。
+  - **清洗子会话**：`getGlobalFn("generateRaw")`（狐神抚 `ssGenerateRaw` → `getFn("generateRaw")` 同款），静默 + 无历史 + ordered_prompts；失败/超时抛错由调用方放行原输入。
+  - **读消息**：`getChatMessages(-1)` / `getLastMessageId`（TavernHelper，MESSAGE_SENT 时拿刚发文本）。
+  - 不采用龙血玄黄的 `SillyTavern.getContext().eventSource.on`（原生酒馆，违 §2.5）。
+- **原因**：狐神抚是「在真实酒馆里跑通」的同类实现，它的取法（全局 eventOn + 全局 generateRaw + getChatMessages）就是「能直接用的助手 API」；照它走最不容易错。

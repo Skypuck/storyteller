@@ -387,5 +387,55 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
     expect(chat[0].mes).toBe('洗过-我尝试撬门');
   });
+
+  it('陈旧锚点被单调性校验弃用（swipe/regenerate 不触发 MESSAGE_SENT）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    // 锚点 #1 返回旧消息（message_id=1）；最新用户楼 id=9（新消息）
+    const thStale = {
+      getChatMessages: (range: unknown) => {
+        if (range === 1) return [{ message_id: 1, message: '旧的一句', role: 'user' }];
+        return [{ message_id: 9, message: '我刚说的新话', role: 'user' }];
+      },
+    };
+    const handle = installPromptInterceptors(channel, thStale, handler);
+    await channel.emit('message_sent', 1); // 记录陈旧锚点 1
+    const chat = [{ role: 'user', content: '我刚说的新话' }];
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    // 锚点 id=1 < 最新用户楼 id=9 → 弃用，走二级取最新
+    expect(handle.lastReadInput()).toBe('我刚说的新话');
+    expect(handle.lastReadSource()).toContain('最新用户楼');
+  });
+
+  it('清洗后锚点重置：下一轮无 MESSAGE_SENT 时走二级（不沿用旧锚点）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    const handle = installPromptInterceptors(channel, thMock, handler);
+    await channel.emit('message_sent', 5);
+    await channel.emit('chat_completion_prompt_ready', {
+      chat: [{ role: 'user', content: '我尝试撬门' }],
+      dryRun: false,
+    });
+    // 第二轮：没有 message_sent（模拟 swipe），锚点已重置 → 取二级
+    await channel.emit('chat_completion_prompt_ready', {
+      chat: [{ role: 'user', content: '我尝试撬门' }],
+      dryRun: false,
+    });
+    expect(handle.lastReadSource()).toContain('最新用户楼');
+  });
 });
 

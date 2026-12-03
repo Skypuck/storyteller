@@ -62,6 +62,7 @@
    - **取文本兼容两形态**：`messageText` = `content ?? mes`（prompt 数组用 `{role, content}`；chat 数组如 PROMPT_READY 的 `eventData.chat` 用 `{is_user, mes}`）；写回 `setMessageText` 两边都写。
    - **玩家原话唯一可靠来源 = ST chat 数组**（docs/08 最终版，Investigator 取证）：`getChatMessages(range, { role:'user', hide_state:'unhidden' })` 返回 `{message_id, role, message, is_hidden}`；**prompt 数组没有玩家原话**（只有 role/content，注入模板也标 role:user，区分不了）。
    - **三级取法**（按 docs/08）：一级 = MESSAGE_SENT 锚点 chat_id（ST script.js L5917 回调参数即 chat 数组下标，最可靠）精确取这条；二级 = `getChatMessages(-1, {role:'user', hide_state:'unhidden'})` 最新用户楼；三级 = 都没有 → 直通不阻塞。
+   - **防陈旧锚点**（Reviewer 观察点 2）：swipe / regenerate / continue 不触发 MESSAGE_SENT 会沿用上轮锚点 → 锚点需过「message_id 单调性校验」（锚点楼 id 必须 ≥ 最新用户楼 id），否则弃用走二级；清洗处理完（finally）把锚点置 -1，下轮强制走二级。
    - **写回目标（docs/08 B，不能用内容全等）**：chat 原始 mes 会经用户正则/文件内容/reasoning 追加才进 prompt 数组 → 按「**倒数第一条 `role:user` 且文本含原话前 10 字**」位置定位（`findWriteBackIndex`，前缀 `WRITE_BACK_PREFIX_LEN=10`）；命中则改写，**未命中直通**并在自检标注「未定位到写回目标，已直通」。
    - **只挂 `CHAT_COMPLETION_PROMPT_READY` 写回（docs/08 C，避免双重改写）**：它早于 `GENERATE_AFTER_DATA`、两者改的是同批数据副本；→ `GENERATE_AFTER_DATA` **降为仅观测（不写回）**，`message_sent` 仅记录锚点，`GENERATION_AFTER_COMMANDS` 仅观测。
    - **取证可见性**：自检区显示「本次读到的输入」（40 字）+ 来源标注（「MESSAGE_SENT 锚点 #id」/「最新用户楼」/「未取到」）+ 「写回」（「命中 #id」/「未定位到写回目标，已直通」）；`lastReadInput()` / `lastReadSource()` / `lastWriteBack()` 暴露；探针 detail 记录数组摘要 + 读到的输入。

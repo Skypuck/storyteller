@@ -206,25 +206,37 @@ export function installPromptInterceptors(
    *   三级：都没有 → 返回 ''（调用方直通不阻塞）。
    * 排除预设注入模板：模板在 prompt 数组（role:user 无法区分），chat 数组带 role/hide_state，
    * 且注入的「叙述者/系统」消息不会出现在过滤后的 role==='user' 结果里。
+   *
+   * 防跨轮陈旧锚点（Reviewer 观察点 2）：swipe / regenerate / continue 不触发 MESSAGE_SENT，
+   * 会沿用上轮锚点 → 取到旧消息。所以锚点要经「message_id 单调性校验」：
+   * 锚点楼的 message_id 必须 ≥ 当前最新用户楼的 message_id，否则废弃锚点走二级。
    */
   const fetchUserInput = (): { text: string; source: string } => {
     try {
-      // 一级：MESSAGE_SENT 锚点 chat_id（ST script.js L5917 回调参数即 chat 数组下标）
+      // 先取最新用户楼（既是二级取法，也用作锚点单调性基准）
+      const latestList = th.getChatMessages(-1, { role: 'user', hide_state: 'unhidden' });
+      const latestMsg =
+        Array.isArray(latestList) && latestList.length > 0 ? latestList[latestList.length - 1] : null;
+      const latestId = latestMsg ? latestMsg.message_id : -1;
+
+      // 一级：MESSAGE_SENT 锚点 chat_id，需通过单调性校验（锚点不旧于最新用户楼）
       if (lastSentChatId >= 0) {
         const byId = th.getChatMessages(lastSentChatId, { role: 'user', hide_state: 'unhidden' });
         if (Array.isArray(byId) && byId.length > 0 && typeof byId[0].message === 'string') {
+          const anchorId = byId[0].message_id;
           const t = byId[0].message.trim();
-          if (t.length > 0) return { text: t, source: `MESSAGE_SENT 锚点 #${lastSentChatId}` };
+          // 单调性：锚点 message_id 必须 ≥ 最新用户楼（否则是陈旧锚点，弃用走二级）
+          if (t.length > 0 && (latestId < 0 || anchorId >= latestId)) {
+            return { text: t, source: `MESSAGE_SENT 锚点 #${lastSentChatId}` };
+          }
+          if (t.length > 0) {
+            record('anchor', `锚点 #${lastSentChatId}(id=${anchorId}) 旧于最新用户楼(id=${latestId})，弃用走二级`);
+          }
         }
       }
       // 二级：最新用户楼
-      const latest = th.getChatMessages(-1, { role: 'user', hide_state: 'unhidden' });
-      if (Array.isArray(latest) && latest.length > 0) {
-        // 取 message_id 最大（最后一条）
-        const lastMsg = latest[latest.length - 1];
-        if (lastMsg && typeof lastMsg.message === 'string' && lastMsg.message.trim().length > 0) {
-          return { text: lastMsg.message.trim(), source: `最新用户楼 #${lastMsg.message_id ?? '?'}` };
-        }
+      if (latestMsg && typeof latestMsg.message === 'string' && latestMsg.message.trim().length > 0) {
+        return { text: latestMsg.message.trim(), source: `最新用户楼 #${latestMsg.message_id}` };
       }
       return { text: '', source: '未取到' };
     } catch {
@@ -309,6 +321,9 @@ export function installPromptInterceptors(
         record(eventName, `处理异常，放行原输入：${String(err)}`);
       } finally {
         inFlight = false;
+        // Reviewer 观察点 2：本轮用完即弃锚点，避免 swipe / regenerate / continue（不触发
+        // MESSAGE_SENT）沿用陈旧锚点取到旧消息；下轮强制走二级（最新用户楼）。
+        lastSentChatId = -1;
       }
     } catch (err) {
       // 防御：连结构都异常时也 resolve（放行原输入）

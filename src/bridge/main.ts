@@ -315,6 +315,7 @@ export function startStorytellerBridge(
   const channel = createEventSourceChannel();
   intercept = installPromptInterceptors(
     channel,
+    th,
     cleanseHandler,
     (m) => console.debug(m),
     (rec) => {

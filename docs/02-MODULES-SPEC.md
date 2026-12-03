@@ -59,7 +59,9 @@
    - `GENERATION_AFTER_COMMANDS` —— 观测（quiet_prompt）。
 3. **消息数组改写契约**：
    - 找**最后一条用户消息**（`findLastUserIndex`：`role === 'user'` 或 `is_user === true`）。
-   - 清洗后**原地改写其 `content`**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
+   - **取文本兼容两形态**：`messageText` = `content ?? mes`（prompt 数组用 `{role, content}`；chat 数组如 PROMPT_READY 的 `eventData.chat` 用 `{is_user, mes}`）；写回 `setMessageText` 两边都写。
+   - **空文本兜底**：数组里用户消息文本为空/取不到时，用 `TavernHelper.getChatMessages(-1)` 读最新用户消息兜底（owner 实测「清洗没拿到输入」的修复）。
+   - 清洗后**原地改写其文本**（对象引用，宿主侧即生效）；dryRun 跳过（避免污染试算）；幂等标记 `【已完成的裁定（必须遵守，不得改写结局）】` 防二次清洗。
    - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
    - **preferLast 接线**：改写事件注册时传 `{ preferLast: true }` → `eventMakeLast`（保证改写最后跑、不被后续监听器覆盖），取不到回落 `eventSource.on`。
    - **幂等**：`handledRaws` 集合（按原话记录本回合已清洗，不依赖改写标记）；`MESSAGE_SENT`（新回合）清空；上限 20 条。

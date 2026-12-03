@@ -23,12 +23,27 @@
 import { EVENTS } from './events';
 import type { EventChannel } from './channel-types';
 
-/** 单条发送消息（SendingMessage 的最小子集）。 */
+/** 单条发送消息（SendingMessage 的最小子集）。
+ * ST 消息结构：prompt 数组用 `{role, content}`；chat 数组用 `{name, is_user, mes}`。
+ * 两形态都兼容：读取 content ?? mes，写回两边都写。 */
 export interface SendingMessageLike {
   role?: string;
   content?: string;
+  /** ST chat 消息文本字段（chat 数组形态，如 PROMPT_READY 的 eventData.chat）。 */
+  mes?: string;
   name?: string;
   is_user?: boolean;
+}
+
+/** 取消息文本：content ?? mes（兼容 prompt/chat 两种数组形态）。 */
+export function messageText(m: SendingMessageLike): string {
+  return typeof m.content === 'string' && m.content.length > 0 ? m.content : (typeof m.mes === 'string' ? m.mes : '');
+}
+
+/** 写回消息文本：content 与 mes 都写（两形态都生效）。 */
+export function setMessageText(m: SendingMessageLike, text: string): void {
+  if ('content' in m) m.content = text;
+  if ('mes' in m) m.mes = text;
 }
 
 /** 拦截结果（供 UI 展示与写回）。 */
@@ -93,12 +108,14 @@ export function shouldSkipCleanse(text: string): boolean {
 /**
  * 安装提示词拦截器（ADR-020：eventSource 收事件，时序乙：await 清洗）。
  * @param channel 事件通道（createEventSourceChannel()）
+ * @param th 酒馆助手（用于 raw 为空时 getChatMessages(-1) 兜底读最新用户文本）
  * @param handler 清洗处理器
  * @param log 日志
  * @param onProbe 探针回调（UI 计数）
  */
 export function installPromptInterceptors(
   channel: EventChannel,
+  th: { getChatMessages?: (range: unknown) => Array<{ message?: string; role?: string }> },
   handler: CleanseHandler,
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
@@ -155,11 +172,28 @@ export function installPromptInterceptors(
       }
       const list = arr as SendingMessageLike[];
       const idx = findLastUserIndex(list);
-      if (idx < 0) {
+      let raw = idx >= 0 ? messageText(list[idx]) : '';
+      // 兜底：数组里用户消息文本为空/取不到时，用 getChatMessages(-1) 读最新用户消息（刚发的）。
+      if (raw.trim().length === 0) {
+        try {
+          const last = th.getChatMessages?.(-1);
+          if (Array.isArray(last) && last.length > 0) {
+            const msg = last[last.length - 1];
+            if (msg && typeof msg.message === 'string' && msg.message.trim().length > 0) {
+              raw = msg.message;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      if (idx < 0 && raw.trim().length === 0) {
         record(eventName, `消息数组 ${list.length} 条，未找到用户消息`);
         return;
       }
-      const raw = typeof list[idx].content === 'string' ? (list[idx].content as string) : '';
+      if (idx < 0) {
+        record(eventName, `消息数组 ${list.length} 条，未找到用户消息，用最新消息兜底`);
+      }
       if (shouldSkipCleanse(raw)) return;
       // 幂等：本回合已对这句原话洗过（可能是首选事件洗的）→ 备选直接跳过，
       // 不重复调 LLM、不重复改写（Linger 留意 1）。
@@ -177,14 +211,19 @@ export function installPromptInterceptors(
         record(eventName, `找到用户消息（${raw.length} 字）`);
         const outcome = await handler(raw, eventName);
         if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
-          list[idx].content = outcome.finalInput;
-          handledRaws.add(raw);
-          // 防御集合无限增长：只保留最近 20 条
-          if (handledRaws.size > 20) {
-            const oldest = handledRaws.values().next().value;
-            if (typeof oldest === 'string') handledRaws.delete(oldest);
+          if (idx >= 0) {
+            setMessageText(list[idx], outcome.finalInput);
+            handledRaws.add(raw);
+            // 防御集合无限增长：只保留最近 20 条
+            if (handledRaws.size > 20) {
+              const oldest = handledRaws.values().next().value;
+              if (typeof oldest === 'string') handledRaws.delete(oldest);
+            }
+            record(eventName, `已改写用户消息 → ${outcome.finalInput.length} 字`);
+          } else {
+            // 兜底取到的消息不在数组里（idx<0）：无法原地改写，仅记录清洗结果。
+            record(eventName, `清洗完成但未在数组定位到用户消息，无法原地改写（兜底 ${outcome.finalInput.length} 字）`);
           }
-          record(eventName, `已改写用户消息 → ${outcome.finalInput.length} 字`);
         } else {
           record(eventName, `未改写（${outcome.error ?? '直通原输入'}）`);
         }

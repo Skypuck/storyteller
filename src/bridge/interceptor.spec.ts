@@ -3,7 +3,10 @@ import {
   CLEANSED_MARKER,
   findLastUserIndex,
   installPromptInterceptors,
+  messageText,
+  setMessageText,
   shouldSkipCleanse,
+  SendingMessageLike,
   InterceptOutcome,
 } from './interceptor';
 import { getGlobalFn, registerEvent } from './events';
@@ -62,7 +65,7 @@ function okHandler(finalInput: string) {
   );
 }
 
-describe('findLastUserIndex / shouldSkipCleanse', () => {
+describe('findLastUserIndex / shouldSkipCleanse / messageText / setMessageText', () => {
   it('找到最后一条用户消息', () => {
     expect(findLastUserIndex([{ role: 'system' }, { role: 'user', content: 'a' }, { role: 'assistant' }, { role: 'user', content: 'b' }])).toBe(3);
   });
@@ -79,6 +82,20 @@ describe('findLastUserIndex / shouldSkipCleanse', () => {
     expect(shouldSkipCleanse('   ')).toBe(true);
     expect(shouldSkipCleanse(`x${CLEANSED_MARKER}y`)).toBe(true);
     expect(shouldSkipCleanse('正常输入')).toBe(false);
+  });
+
+  it('messageText 优先 content，回落 mes（chat 数组形态）', () => {
+    expect(messageText({ role: 'user', content: 'A' })).toBe('A');
+    expect(messageText({ role: 'user', mes: 'B' })).toBe('B');
+    expect(messageText({ role: 'user', content: '', mes: 'C' })).toBe('C');
+    expect(messageText({ role: 'user' })).toBe('');
+  });
+
+  it('setMessageText 同时写 content 与 mes（两形态都生效）', () => {
+    const m: Record<string, unknown> = { role: 'user', content: 'a', mes: 'b' };
+    setMessageText(m as SendingMessageLike, '新文本');
+    expect(m.content).toBe('新文本');
+    expect(m.mes).toBe('新文本');
   });
 });
 
@@ -100,7 +117,7 @@ describe('getGlobalFn / registerEvent — 保留兼容探测', () => {
 describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写', () => {
   it('挂上核心事件（MESSAGE_SENT / CHAT_COMPLETION_PROMPT_READY / GENERATE_AFTER_DATA / GENERATION_AFTER_COMMANDS）', () => {
     const channel = stubChannel();
-    const handle = installPromptInterceptors(channel, okHandler('X'));
+    const handle = installPromptInterceptors(channel, thMock, okHandler('X'));
     const attached = handle.attachedEvents();
     expect(attached).toContain('message_sent');
     expect(attached).toContain('chat_completion_prompt_ready');
@@ -111,7 +128,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
   it('chat_completion_prompt_ready（首选改写点）改写最后一条用户消息，且 emit await 等到完成', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = okHandler('润色后');
-    installPromptInterceptors(channel, handler);
+    installPromptInterceptors(channel, thMock, handler);
     const chat = [
       { role: 'system', content: 'sys' },
       { role: 'user', content: '原话' },
@@ -123,7 +140,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
 
   it('generate_after_data（备选改写点）同样可改写', async () => {
     const channel = stubChannel() as TestChannel;
-    installPromptInterceptors(channel, okHandler('改过了'));
+    installPromptInterceptors(channel, thMock, okHandler('改过了'));
     const prompt = [{ role: 'user', content: '原文' }];
     await channel.emit('generate_after_data', { prompt, dry_run: false });
     expect(prompt[0].content).toBe('改过了');
@@ -132,7 +149,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
   it('dryRun 的生成不改写（避免污染试算）', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = okHandler('不该出现');
-    installPromptInterceptors(channel, handler);
+    installPromptInterceptors(channel, thMock, handler);
     const chat = [{ role: 'user', content: '原话' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: true });
     expect(chat[0].content).toBe('原话');
@@ -142,7 +159,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
   it('MESSAGE_SENT 仅记录发送意图，不触发清洗（不是改写点）', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = okHandler('润色');
-    const handle = installPromptInterceptors(channel, handler);
+    const handle = installPromptInterceptors(channel, thMock, handler);
     await channel.emit('message_sent', 5);
     expect(handle.lastHitEvent()).toBe('message_sent');
     // 记录发送意图（读到 id），但不调用清洗 handler
@@ -157,7 +174,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       resolved = true;
       return { cleansed: true, rawInput: 'a', finalInput: 'b', sourceEvent: 'x' };
     });
-    installPromptInterceptors(channel, slowHandler);
+    installPromptInterceptors(channel, thMock, slowHandler);
     const chat = [{ role: 'user', content: '原' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(resolved).toBe(true);
@@ -169,7 +186,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     const failing = vi.fn(async (): Promise<InterceptOutcome> => {
       throw new Error('炸了');
     });
-    installPromptInterceptors(channel, failing);
+    installPromptInterceptors(channel, thMock, failing);
     const chat = [{ role: 'user', content: '原话' }];
     // emit 必须正常 resolve（监听器内部 catch 兜底，不 reject）
     await expect(channel.emit('chat_completion_prompt_ready', { chat, dryRun: false })).resolves.toBeUndefined();
@@ -185,7 +202,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
         finalInput: raw,
       }),
     );
-    installPromptInterceptors(channel, pass);
+    installPromptInterceptors(channel, thMock, pass);
     const chat = [{ role: 'user', content: '原样' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
     expect(chat[0].content).toBe('原样');
@@ -193,14 +210,14 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
 
   it('消息数组异常也 resolve（放行原输入）', async () => {
     const channel = stubChannel() as TestChannel;
-    const handle = installPromptInterceptors(channel, okHandler('Y'));
+    const handle = installPromptInterceptors(channel, thMock, okHandler('Y'));
     await expect(channel.emit('chat_completion_prompt_ready', { chat: 'not-an-array', dryRun: false })).resolves.toBeUndefined();
     expect(handle.lastHitEvent()).toBe('chat_completion_prompt_ready');
   });
 
   it('探针记录事件触发事实，且记录命中事件', async () => {
     const channel = stubChannel() as TestChannel;
-    const handle = installPromptInterceptors(channel, okHandler('Y'));
+    const handle = installPromptInterceptors(channel, thMock, okHandler('Y'));
     await channel.emit('chat_completion_prompt_ready', { chat: [{ role: 'user', content: 'a' }], dryRun: false });
     expect(handle.lastHitEvent()).toBe('chat_completion_prompt_ready');
     expect(handle.probe().length).toBeGreaterThan(0);
@@ -210,7 +227,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
   it('uninstall 后不再处理', async () => {
     const channel = stubChannel() as TestChannel;
     const handler = okHandler('Z');
-    const handle = installPromptInterceptors(channel, handler);
+    const handle = installPromptInterceptors(channel, thMock, handler);
     handle.uninstall();
     const chat = [{ role: 'user', content: '原' }];
     await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
@@ -227,7 +244,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
         sourceEvent: 'x',
       }),
     );
-    installPromptInterceptors(channel, handler);
+    installPromptInterceptors(channel, thMock, handler);
 
     // 首选事件拿到 chat 数组
     const chat = [{ role: 'user', content: '原话' }];
@@ -252,7 +269,7 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
         sourceEvent: 'x',
       }),
     );
-    installPromptInterceptors(channel, handler);
+    installPromptInterceptors(channel, thMock, handler);
 
     const chat1 = [{ role: 'user', content: '原话' }];
     await channel.emit('chat_completion_prompt_ready', { chat: chat1, dryRun: false });
@@ -264,4 +281,40 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
     await channel.emit('chat_completion_prompt_ready', { chat: chat2, dryRun: false });
     expect(handler).toHaveBeenCalledTimes(2);
   });
+
+  it('数组里用户消息为空时，用 getChatMessages(-1) 兜底读最新文本', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    // thMock.getChatMessages 返回 [{ message: '我尝试撬门', role: 'user' }]
+    installPromptInterceptors(channel, thMock, handler);
+    // chat 数组里用户消息 content 为空（占位）→ 应兜底拿到「我尝试撬门」去清洗
+    const chat = [{ role: 'user', content: '' }];
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(handler).toHaveBeenCalledWith('我尝试撬门', 'chat_completion_prompt_ready');
+  });
+
+  it('PROMPT_READY 的 chat 消息用 mes 字段（chat 数组形态）也能读到', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    installPromptInterceptors(channel, thMock, handler);
+    const chat = [{ is_user: true, mes: '我翻过围墙' }];
+    await channel.emit('chat_completion_prompt_ready', { chat, dryRun: false });
+    expect(handler).toHaveBeenCalledWith('我翻过围墙', 'chat_completion_prompt_ready');
+    expect(chat[0].mes).toBe('洗过-我翻过围墙');
+  });
 });
+

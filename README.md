@@ -3,28 +3,35 @@
 一个在 SillyTavern 中运行的《环世界（RimWorld）》风格模块化 LLM 叙事引擎。
 由 TypeScript 编写，通过酒馆助手（JS-Slash-Runner / Tavern Helper）加载运行。
 
-## 安装前提
+## 安装前提（必须）
 
 - SillyTavern **1.13.0** 及以上
-- 已安装 **酒馆助手（JS-Slash-Runner）** 扩展（安装方法见其官方文档：https://n0vi028.github.io/JS-Slash-Runner-Doc/guide/关于酒馆助手/安装与更新.html）
+- **酒馆助手（JS-Slash-Runner / TavernHelper）** 扩展 —— **Storyteller 主依赖中间层，必须安装启用**（安装方法见其官方文档：https://n0vi028.github.io/JS-Slash-Runner-Doc/guide/关于酒馆助手/安装与更新.html）；不兼容/不降级到无助手的原生酒馆
 
-## 安装步骤（30 秒）
+## 安装步骤（30 秒，二选一）
 
-1. 打开 SillyTavern，点顶栏 **扩展** 图标
-2. 进入 **酒馆助手** 面板 → **全局脚本** → **新建脚本**
-3. 粘贴下面这一行，保存并启用：
+### 方式 A：酒馆扩展通道（推荐）
+
+1. 打开 SillyTavern，点顶栏 **扩展** 图标 → **安装扩展程序**
+2. 粘贴 `https://github.com/Skypuck/storyteller` → 安装并启用
+
+### 方式 B：酒馆助手全局脚本（CDN）
+
+1. 进入 **酒馆助手** 面板 → **全局脚本** → **新建脚本**
+2. 粘贴下面这一行，保存并启用：
 
 ```js
 import 'https://testingcf.jsdelivr.net/gh/Skypuck/storyteller/dist/narrative-engine.js'
 ```
 
-4. 刷新酒馆页面（输入 `/reload-page` 回车，或 F5）
+3. 刷新酒馆页面（输入 `/reload-page` 回车，或 F5）
 
 ## 使用说明
 
 - 引擎挂载后，发送任意消息即触发 **D20 检定**（MVP 固定难度「标准」、DC=12）
-- 控制台打印裁决日志、向主会话注入裁决提示词
-- 楼层下方渲染 HTML 状态栏（难度 / 点数 / 成败 / 程度值）
+- 楼层下方渲染清洗面板（原始输入 / 清洗后输入 / D20 结果 / 注入片段）
+- 右上角浮层：清洗中状态 + 注入状态点（绿=注入成功 / 红=未注入 / 灰=未清洗）+ 注入行；浮层 ⚙ 打开独立设置浮窗（难度 / DC）
+- 裁决结果经酒馆助手 `injectPrompts` 注入主会话，AI 回复贴合裁决（成败 / 程度一致）
 
 ## 安全提示（重要）
 

@@ -87,13 +87,15 @@ function renderGenericEntry(entry: ReturnType<typeof import('./entries').buildSt
  * 渲染浮层到指定容器（容器不存在则自动创建并挂到 body，见 containers.ts）。
  * @param containerId 浮层容器元素 id。
  * @param onChange 难度设置变更回调（桥接层注入）。
- * @param onOpenSettings 打开独立设置浮窗的回调（可选；owner 补充要求）。
+ * @param onOpenSettings 打开独立设置浮窗的回调（可选）。
+ * @param inject 注入状态（状态点 + 注入行）。
  */
 export function renderOverlay(
   state: OverlayState,
   containerId: string,
   onChange: DifficultyChangeHandler,
   onOpenSettings?: () => void,
+  inject?: { ok: boolean | null; chars: number; rollLabel: string },
 ): void {
   if (typeof document === 'undefined') return;
   const container = ensureContainer(containerId);
@@ -107,11 +109,22 @@ export function renderOverlay(
 
   const genericHtml = nonDifficultyEntries.map((e) => renderGenericEntry(e)).join('');
 
+  const dotColor = inject?.ok === true ? '#7bd88f' : inject?.ok === false ? '#ff7b72' : '#8a93a8';
+  const injectLine = inject?.ok === true
+    ? `注入: 已注入 ${inject.chars} 字 · ${inject.rollLabel}`
+    : inject?.ok === false
+      ? '注入: 未生效'
+      : '注入: 待清洗';
+
   container.innerHTML = `
     <div style="${FLOAT_STYLE}">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span style="font-weight:700">Storyteller 清洗器</span>
         <span>${statusBadge(state)} <button data-st-open-settings title="打开独立设置浮窗" style="background:none;border:none;cursor:pointer;font-size:14px">⚙</button></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:#cfd6e6">
+        <span style="width:8px;height:8px;border-radius:50%;background:${dotColor};display:inline-block"></span>
+        <span>${injectLine}</span>
       </div>
       ${genericHtml}
       ${difficultyHtml}

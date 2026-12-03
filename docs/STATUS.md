@@ -1,12 +1,13 @@
 # Storyteller 里程碑 1（MVP）— 进度看板
 
-> 更新：2026-12-02（里程碑 1 编码完成）→ 2026-12-02 晚（清洗可视化 UI 交付，里程碑 1.5）→ 2026-12-03（扩展安装通道已 push）→ 2026-12-03 晚（UI 挂载修复已 push，待酒馆实测）
+> 更新：2026-12-02（里程碑 1 编码完成）→ 2026-12-02 晚（清洗可视化 UI 交付，里程碑 1.5）→ 2026-12-03（扩展安装通道已 push）→ 2026-12-03 晚（UI 挂载修复已 push，待酒馆实测）→ 2026-12-04（TavernHelper 主路径重构已 push，待酒馆实测）
 
 ## 当前状态
 - 里程碑 1（MVP）编码已交付：工程脚手架、微内核底座、D20 裁决插件、提示词模板、酒馆适配层全部落地。
 - **里程碑 1.5（清洗可视化 UI）已交付**：清洗会话 + 可插拔条目结构 + 独立浮层 + 楼层内嵌面板 + 难度设置入口。
-- `npm run check`（tsc --noEmit + vitest run）全绿：**50 个单元测试通过**（新增宿主探测/就绪/读取 + 设置合并 13 例）。
-- `npm run build` 成功：一次产出双 bundle —— `dist/narrative-engine.js`（约 74 KB，CDN/助手脚本路）与根 `index.js`（约 75 KB，扩展通道自启动 bundle）。
+- **前提（owner 方向纠正）**：Storyteller 主依赖**酒馆助手（JS-Slash-Runner / TavernHelper）**，用户必须安装酒馆助手；不做原生酒馆兼容、不设降级分支（见 `docs/06-DIRECTION-TAVERN-HELPER-FIRST.md`）。
+- `npm run check`（tsc --noEmit + vitest run）全绿：**45 个单元测试通过**（新增 tavern 薄层 3 例；移除原生 host 探测）。
+- `npm run build` 成功：双 bundle —— `dist/narrative-engine.js`（CDN/助手脚本路）与根 `index.js`（扩展通道，约 83.5 KB）。
 
 ## 已完成模块
 | 模块 | 位置 | 说明 |
@@ -21,8 +22,11 @@
 | **双面板 UI（1.5）** | `src/visuals/overlay.ts`、`src/visuals/result-panel.ts` | 独立浮层（清洗进行中 + 难度设置入口）+ 楼层内嵌面板（原输入常显/清洗后输入可展开/结果/注入） |
 | **桥接装配（1.5）** | `src/bridge/main.ts`（修改）、`src/bridge/types.ts`（修改）、`index.html`（修改） | 清洗会话装配、双面板驱动、难度设置变更事件、容器 id |
 | **扩展安装通道** | `manifest.json`、`index.js`（构建产物，需追踪）、`style.css`、`settings.html` | ST 内置扩展清单 + 根自启动 bundle + 扩展样式 + 设置面板片段 |
-| **扩展入口** | `src/bridge/extension-entry.ts` + `extension-entry.spec.ts`（4 例） | 加载即自启动（幂等去重）、设置面板挂载（防御式）、难度控件接线 |
+| **扩展入口** | `src/bridge/extension-entry.ts` + `extension-entry.spec.ts`（4 例） | 加载即自启动（幂等去重）、设置面板挂载（best-effort）、难度控件接线 |
 | **双产物构建** | `vite.extension.config.ts`、`scripts/copy-extension-entry.mjs`、`package.json` scripts | `build` 一次产出 dist（CDN）+ 根 index.js（扩展）；暂存 `dist-extension/` 已忽略 |
+| **酒馆助手薄层（主依赖）** | `src/bridge/tavern.ts` + `tavern.spec.ts`（3 例） | `getTavernHelper` / `requireTavernHelper`（缺失即拦）/ `TAVERN_EVENTS`；删除了原生 host.ts 探测与降级 |
+| **楼层内嵌面板（真内嵌）** | `src/bridge/main.ts`（anchorPanelToFloor） | `retrieveDisplayedMessage(message_id)` 挂真实楼层，顶部标「已挂楼层 #n」；拿不到降级 body（UI 显示） |
+| **真注入** | `src/bridge/main.ts`（injectFragment） | `TavernHelper.injectPrompts([{id, position:'in_chat', role:'system', content}])` 真递裁决给模型；浮层状态点（绿=注入成功/红=未注入/灰=未清洗）+ 注入行 |
 
 ## 里程碑 1 交付内容（与任务书 03 对应）
 - [x] 工程脚手架与 `npm run build` / `npm run check` 脚本
@@ -39,8 +43,8 @@
 - **on_user_input / on_state_validate 钩子**：契约与校验 Schema 已定义，但 MVP 管线尚未接入（下一步里程碑接轻量 LLM 提取）。
 - **节奏控制器 / 叙事者 / 记忆 Wiki**：契约已预留（`PacingCheckInput` 等），MVP 未实现，属后续里程碑。
 - **git 提交（长期规则：该项目所有 push 由 Storyteller Dev 执行）**：0a9dd84（扩展安装通道，含此前未推的 56d2a06）已 push 到 origin/main，本地与远端同步；`reference/` 预设默认不纳入提交。
-- **UI 在酒馆不显示（已修复并 push，待酒馆实测）**：详见 `docs/04-INVESTIGATION-UI-MOUNT.md`（根因 ① 容器只存在于从不加载的 `index.html`；② 事件只认未经证实的 TavernHelper 路径；③ `kernel.runTurn` 全仓零调用）。修复：渲染器 `ensureContainer` 自建 DOM；宿主就绪探测 + 原生事件优先 + 全程日志；`runTurn` 接回（片段落盘 + 日志 + 面板 + 运行时句柄，全自动注入待实测确认后二期收口）；设置区挂载改官方写法，另加独立设置浮窗（浮层 ⚙ 打开，owner 补充要求）。实测清单见本轮 Room 交付。
+- **TavernHelper 主路径重构（已 push，待酒馆实测）**：owner 方向纠正后，删除原生 host.ts 探测/降级；面板经 `retrieveDisplayedMessage` 真挂楼层；注入经 `injectPrompts` 真递裁决；浮层状态点 + 注入行肉眼可见。待实测确认项：楼层节点选择器实际表现（拿不到则落 body 并显示降级）、injectPrompts 注入是否被主会话采用（看 AI 回复是否贴合裁决）。
 
 ## 下一步计划
-1. 待 owner 验收扩展安装通道：push 后在酒馆走「扩展 → 安装扩展程序 → 粘贴 `https://github.com/Skypuck/storyteller`」安装，在扩展面板启用，发送消息验证浮层/面板出现（CDN 路 `dist/narrative-engine.js` 保留作备选）。
+1. 待 owner 酒馆实测（TavernHelper 主路径）：发送消息 → 浮层状态点变绿 + 注入行显示「已注入 N 字 · 掷 X/DC Y · 成功/失败」；楼层下方出现面板标「已挂楼层 #n」；AI 回复贴合裁决。若状态点红/灰或面板未出现，回传看到的信号。
 2. 里程碑 2：接入轻量 LLM 难度提取（替换固定提取器）、实现 `on_user_input` / `on_state_validate` 钩子。

@@ -86,3 +86,18 @@
   - 难度设置持久化进 `extensionSettings` + `saveSettingsDebounced`（启动载入），设置区挂载改官方写法（`getContext()` 取模板函数 → append `#extensions_settings2`，双参/单参级联）；
   - owner 补充要求落实：独立设置浮窗（`src/visuals/settings-window.ts`，标题栏/难度下拉/DC 输入/状态行/关闭，浮层 ⚙ 打开），设置区挂载保留作兜底 —— 与既有浮层方向一致，无冲突。
 - **原因**：挂载与事件必须走酒馆原生机制（shujuku 与官方文档双重印证），TavernHelper 只作增强；所有「是否执行/容器是否存在/事件是否挂上」全部变成酒馆控制台可见日志，未验证项不再靠假设。
+
+---
+
+## ADR-012：主依赖 = 酒馆助手（JS-Slash-Runner / TavernHelper），撤销原生兼容（owner 方向纠正）
+
+- **背景**：owner 原话「我们的主要依赖中间层是酒馆助手。不要认为需要尊重兼容原生酒馆。他钻牛角尖了。」此前 ADR-010 为兼容原生酒馆设计了 `host.ts` 探测/宽限/降级与原生事件优先——owner 明确不需要这种兼容。
+- **决定**：
+  - **前提写进文档**：Storyteller 必须依赖酒馆助手（JS-Slash-Runner / TavernHelper）运行，用户必须安装；不做原生酒馆兼容、不设降级分支。
+  - 删除 `src/bridge/host.ts` 与 `host.spec.ts`（原生 getContext 探测/轮询/宽限/降级、原生 eventSource 优先试挂）。
+  - 新增 `src/bridge/tavern.ts`（薄层）：`getTavernHelper()` / `requireTavernHelper()`（缺失即拦，抛可读错误提示装助手）/ `TAVERN_EVENTS` 常量（`USER_MESSAGE_RENDERED` / `MESSAGE_SENT` / `GENERATION_AFTER_COMMANDS`）。
+  - **楼层内嵌面板**：`anchorPanelToFloor` 经 `TavernHelper.retrieveDisplayedMessage(message_id)` 把面板 append 进真实楼层，顶部标「已挂楼层 #n」；拿不到仅降级 body 且 UI 显示（不再做 #chat 选择器原生绕路）。
+  - **真注入**：`TavernHelper.injectPrompts([{id:'storyteller-d20-inject', position:'in_chat', depth:0, role:'system', content}], {once:false})` 真递裁决给模型（同名 id 覆盖避免多轮堆积）；弃用原生 setExtensionPrompt。
+  - **事件**：`th.eventOn(TAVERN_EVENTS.USER_MESSAGE_RENDERED, message_id => …)` 主路径（楼层渲染完成天然给楼层号），备选 `MESSAGE_SENT`（仍走助手）。
+  - **肉眼信号**：浮层状态点（绿=注入成功 / 红=未注入 / 灰=未清洗）+ 注入行 `注入: 已注入 N 字 · 掷 X/DC Y · 成功/失败`，注入失败显示「未生效」，不依赖控制台。
+- **原因**：遵守 owner 方向，简化架构、去掉为兼容付出的复杂度；助手是既定中间层，所有交互直接走其 API，调试事实直接可见。

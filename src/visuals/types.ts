@@ -41,7 +41,7 @@ export const PanelStateSchema = z.object({
 });
 export type PanelState = z.infer<typeof PanelStateSchema>;
 
-/** 浮层状态：可见性 / 进行中状态 / 条目列表（含难度设置）/ 难度配置。 */
+/** 浮层状态：可见性 / 进行中状态 / 条目列表（含难度设置）/ 难度配置 / 注入状态。 */
 export const OverlayStateSchema = z.object({
   visible: z.boolean(),
   status: z.enum(['idle', 'cleansing', 'done', 'error']),
@@ -49,6 +49,11 @@ export const OverlayStateSchema = z.object({
   entries: z.array(VisualEntrySchema),
   difficulty: DifficultyLevelSchema,
   targetDC: z.number().int().min(1).max(20),
+  inject: z.object({
+    ok: z.boolean().nullable(),
+    chars: z.number().int().nonnegative(),
+    rollLabel: z.string(),
+  }).optional(),
 });
 export type OverlayState = z.infer<typeof OverlayStateSchema>;
 

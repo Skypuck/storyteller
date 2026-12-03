@@ -3,18 +3,17 @@ import {
   ensureBridgeStarted,
   getStorytellerRuntime,
 } from './main';
+import { getTavernHelper } from './tavern';
 
 /**
  * ============================================================================
  * 酒馆扩展自启动入口 — src/bridge/extension-entry.ts
  * ----------------------------------------------------------------------------
- * 本文件是 SillyTavern 内置扩展通道的加载入口（由根目录 index.js 打包产物，
- * manifest.json 的 js 字段指向它）。职责只有三件：
+ * 主依赖：酒馆助手（TavernHelper）。本文件职责：
  *   1. 调用幂等启动（ensureBridgeStarted），加载即运行，重复加载不重复挂载；
- *   2. 尝试把 settings.html 挂进酒馆扩展设置面板（防御式：API 不存在就跳过）；
- *   3. 把 settings.html 里的难度控件接到运行时句柄（与浮层难度入口同一回调）。
- * 本文件属于 bridge 层，允许 DOM / 酒馆全局 API；kernel / plugins 不动。
- * CDN 路径不受影响：dist/narrative-engine.js 依然只导出函数，需手动调用启动。
+ *   2. 若助手可用，尝试把 settings.html 挂到助手/酒馆扩展设置区（best-effort）；
+ *   3. 把设置区难度控件接到运行时句柄（独立设置浮窗仍是主入口，两者同一回调）。
+ * 方向（owner）：不做原生酒馆兼容、不设降级分支；用户必须装酒馆助手。
  * ============================================================================
  */
 
@@ -22,23 +21,27 @@ import {
 const EXTENSION_DIR = 'third-party/storyteller';
 
 /**
- * 挂载 settings.html（官方写法兜底）：模板函数从 getContext() 取（非裸全局），
- * 渲染后 append 到 #extensions_settings2（官方文档确认的设置区容器）。
+ * 挂载 settings.html（best-effort）：仅当酒馆助手存在且有模板能力时尝试。
  * 失败只打日志：独立设置浮窗（浮层 ⚙）是主设置入口，不受影响。
  */
 async function mountSettingsPanel(): Promise<void> {
   try {
     if (typeof document === 'undefined') return;
+    const th = getTavernHelper();
+    if (!th) {
+      console.debug('[Storyteller] 无酒馆助手，跳过设置区挂载（独立设置浮窗仍可用）。');
+      return;
+    }
+    // 助手环境：优先找酒馆原生模板渲染（助手在酒馆内运行，getContext 可用）。
     const g = globalThis as Record<string, unknown>;
     const st = g['SillyTavern'] as Record<string, unknown> | undefined;
     const getContext = st?.['getContext'] as (() => Record<string, unknown>) | undefined;
     const ctx = typeof getContext === 'function' ? getContext() : undefined;
     const render = ctx?.['renderExtensionTemplateAsync'] as unknown;
     if (typeof render !== 'function') {
-      console.debug('[Storyteller] getContext() 无模板 API，跳过设置区挂载（独立设置浮窗仍可用）。');
+      console.debug('[Storyteller] 无模板 API，跳过设置区挂载（独立设置浮窗仍可用）。');
       return;
     }
-    // 签名按 (extensionDir, templateId) 优先，失败降级为单参（兼容不同版本）。
     let html: unknown = null;
     try {
       html = await (render as (a: string, b: string) => Promise<unknown>)(EXTENSION_DIR, 'settings');
@@ -59,7 +62,6 @@ async function mountSettingsPanel(): Promise<void> {
     console.debug('[Storyteller] settings.html 已挂载到扩展设置区。');
     bindSettingsControls();
   } catch (err) {
-    // 设置区挂载是可选增强，失败不影响主链路。
     console.debug('[Storyteller] 设置区挂载失败（已忽略，不影响主链路）:', String(err));
   }
 }

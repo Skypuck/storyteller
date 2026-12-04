@@ -58,16 +58,16 @@ export interface D20Rules {
   nat1: 'crit_fail' | 'normal';
   /** 休闲档非确定性表达是否免疫自然 1 大失败。 */
   leisureImmuneNat1: boolean;
-  /** 优势/劣势默认修正规则（adv 时 2d20 取高/低；normal 则单 d20）。 */
-  advantageRule: 'normal' | 'advantage' | 'disadvantage';
+  // 注：优劣势默认（原 advantageRule）已上移到上层 cleanse-session 的
+  // `defaultAdvantageState`（Linger 裁定：判定产出优先，配置仅兜底），
+  // 本处不再保留——避免死字段误导。
 }
 
-/** 默认规则（与现有行为等价）。 */
+/** 默认规则（与历史行为等价）。 */
 export const DEFAULT_D20_RULES: D20Rules = Object.freeze({
   nat20: 'crit_success',
   nat1: 'crit_fail',
   leisureImmuneNat1: true,
-  advantageRule: 'normal',
 });
 
 interface RollOptions {

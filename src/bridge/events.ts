@@ -17,6 +17,11 @@
 export const EVENTS = {
   MESSAGE_SENT: 'message_sent',
   MESSAGE_RECEIVED: 'message_received',
+  MESSAGE_EDITED: 'message_edited',
+  MESSAGE_UPDATED: 'message_updated',
+  MESSAGE_SWIPED: 'message_swiped',
+  MESSAGE_DELETED: 'message_deleted',
+  CHAT_CHANGED: 'chat_changed',
   USER_MESSAGE_RENDERED: 'user_message_rendered',
   GENERATION_STARTED: 'generation_started',
   GENERATION_ENDED: 'generation_ended',

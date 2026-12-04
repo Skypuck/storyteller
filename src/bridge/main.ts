@@ -304,7 +304,6 @@ export function startStorytellerBridge(
           nat20: readConfig('d20.nat20'),
           nat1: readConfig('d20.nat1'),
           leisureImmuneNat1: readConfig('d20.leisureImmuneNat1'),
-          advantageRule: readConfig('d20.advantageRule'),
         },
         maxChatHistory: readConfig('cleanse.maxChatHistory'),
         temperature: readConfig('cleanse.temperature'),
@@ -387,7 +386,6 @@ export function startStorytellerBridge(
           nat20: readConfig('d20.nat20'),
           nat1: readConfig('d20.nat1'),
           leisureImmuneNat1: readConfig('d20.leisureImmuneNat1'),
-          advantageRule: readConfig('d20.advantageRule'),
         },
         maxChatHistory: readConfig('cleanse.maxChatHistory'),
         temperature: readConfig('cleanse.temperature'),
@@ -442,6 +440,33 @@ export function startStorytellerBridge(
           diag: e.diag,
         };
         floorEntries.set(key, data);
+        // R3 持久化（docs/12 §2.6）：写进 message.extra.storyteller，跟随楼层保存；
+        // 重渲染/切聊天后可从 extra 恢复（否则刷新即丢）。
+        if (e.messageId !== null) {
+          try {
+            th.setChatMessages?.(
+              [
+                {
+                  message_id: e.messageId,
+                  extra: {
+                    storyteller: {
+                      rawInput: e.rawInput,
+                      cleansedText: e.cleansedText,
+                      judgment: e.judgment,
+                      diceResult: e.diceResult,
+                      writeBackText: e.writeBackText,
+                      cleansed: e.cleansed,
+                      diag: e.diag,
+                    },
+                  },
+                },
+              ],
+              { refresh: 'none' },
+            );
+          } catch (err) {
+            console.debug('[Storyteller] 写 extra 失败（不影响显示）:', String(err));
+          }
+        }
         mountFloorEntry(th, data);
         // 楼层可能还没渲染（流式中）→ 350ms / 1500ms 双延时重试（docs/12 §2.2）
         for (const ms of [350, 1500]) {
@@ -521,20 +546,92 @@ export function startStorytellerBridge(
     `[Storyteller] v${STORYTELLER_VERSION} 已启动；事件注册: ${attached.join(', ') || '(无)'}`,
   );
 
-  // 楼层事件：楼层渲染后把最近一次条目改挂到该楼层（更像一条楼层）。走同一通道 B。
-  const floorAttachOk = channel.on(EVENTS.USER_MESSAGE_RENDERED, (...args) => {
-    const id = typeof args[0] === 'number' ? (args[0] as number) : null;
-    if (id === null) return;
-    // R3：从 Map 按 messageId 找对应条目（不再依赖单个 lastEntry）
-    const data = floorEntries.get(id) ?? floorEntries.get('body');
-    if (!data) return;
-    try {
-      mountFloorEntry(th, { ...data, messageId: id });
-    } catch (err) {
-      console.debug('[Storyteller] 楼层面板改挂失败:', String(err));
+  // R3 生命周期（docs/12 §2.2，狐神抚方案）：多事件 + 双延时重试，覆盖新消息/编辑/swipe/切聊天/删除。
+  // 流式期间跳过重建（避免抖动）；幂等签名防 MutationObserver 自触发死循环。
+  let streaming = false;
+  const floorSig = new Map<number, string>();
+
+  /** 幂等 reconcile：为所有已知条目挂/更新面板（签名未变则跳过）。 */
+  const reconcileFloors = (force = false): void => {
+    if (streaming && !force) return;
+    for (const [key, data] of floorEntries) {
+      if (key === 'body') continue;
+      const id = typeof key === 'number' ? key : data.messageId;
+      if (id === null) continue;
+      const sig = `${data.cleansed ? 1 : 0}:${data.writeBackText.length}:${data.rawInput.length}`;
+      if (!force && floorSig.get(id) === sig) continue;
+      try {
+        mountFloorEntry(th, data);
+        floorSig.set(id, sig);
+      } catch {
+        /* ignore */
+      }
     }
+  };
+
+  const attachFloorLifecycle = (eventName: string, withId: boolean): void => {
+    channel.on(eventName, (...args) => {
+      const id = withId && typeof args[0] === 'number' ? (args[0] as number) : null;
+      if (id !== null && eventName === EVENTS.MESSAGE_DELETED) {
+        floorEntries.delete(id);
+        floorSig.delete(id);
+      }
+      if (id !== null && !floorEntries.has(id)) {
+        restoreEntryFromExtra(id); // 新楼层/切聊天/历史加载 → 尝试从 extra 恢复
+      }
+      // 双延时重试（docs/12 §2.2）：酒馆渲染是异步的
+      for (const ms of [350, 1500]) {
+        setTimeout(() => {
+          try {
+            reconcileFloors(eventName === EVENTS.CHAT_CHANGED || eventName === EVENTS.GENERATION_ENDED);
+          } catch {
+            /* ignore */
+          }
+        }, ms);
+      }
+    });
+  };
+
+  // 7 个事件（docs/12 §2.2）
+  attachFloorLifecycle(EVENTS.MESSAGE_RECEIVED, true);
+  attachFloorLifecycle(EVENTS.GENERATION_ENDED, false);
+  attachFloorLifecycle(EVENTS.CHAT_CHANGED, false);
+  attachFloorLifecycle(EVENTS.MESSAGE_EDITED, true);
+  attachFloorLifecycle(EVENTS.MESSAGE_UPDATED, true);
+  attachFloorLifecycle(EVENTS.MESSAGE_SWIPED, false);
+  attachFloorLifecycle(EVENTS.MESSAGE_DELETED, true);
+
+  // 流式状态（docs/12 §2.4：流式中不重建）
+  channel.on(EVENTS.GENERATION_STARTED, () => {
+    streaming = true;
   });
-  if (!floorAttachOk) console.warn('[Storyteller] 楼层事件 user_message_rendered 注册失败');
+  channel.on(EVENTS.GENERATION_ENDED, () => {
+    streaming = false;
+  });
+
+  /** R3 持久化恢复：从 message.extra.storyteller 读回条目（刷新/切聊天后）。 */
+  function restoreEntryFromExtra(messageId: number): FloorEntryData | null {
+    try {
+      const msgs = th.getChatMessages(messageId, { include_swipes: true } as never);
+      const m = Array.isArray(msgs) ? msgs[0] : null;
+      const extra = (m as { extra?: { storyteller?: Record<string, unknown> } } | null)?.extra?.storyteller;
+      if (!extra) return null;
+      const data: FloorEntryData = {
+        messageId,
+        rawInput: String(extra.rawInput ?? ''),
+        cleansedText: String(extra.cleansedText ?? ''),
+        judgment: (extra.judgment ?? null) as FloorEntryData['judgment'],
+        diceResult: (extra.diceResult ?? null) as FloorEntryData['diceResult'],
+        writeBackText: String(extra.writeBackText ?? ''),
+        cleansed: extra.cleansed === true,
+        diag: String(extra.diag ?? ''),
+      };
+      floorEntries.set(messageId, data);
+      return data;
+    } catch {
+      return null;
+    }
+  }
 
   // R3 兜底（docs/12 §2.2）：MutationObserver 监听 #chat，覆盖滚动加载历史/
   // 流式重渲染等「事件没触发但 DOM 变了」的情况；450ms 防抖。
@@ -543,19 +640,15 @@ export function startStorytellerBridge(
     const chatEl = hostDoc.getElementById('chat');
     if (chatEl && typeof MutationObserver !== 'undefined') {
       let reTimer: ReturnType<typeof setTimeout> | null = null;
-      const reconcile = (): void => {
-        for (const [key, data] of floorEntries) {
-          if (key === 'body') continue;
+      const obs = new MutationObserver(() => {
+        if (reTimer) clearTimeout(reTimer);
+        reTimer = setTimeout(() => {
           try {
-            mountFloorEntry(th, data);
+            reconcileFloors(); // 幂等签名已在内部拦掉未变情况，不会自触发死循环
           } catch {
             /* ignore */
           }
-        }
-      };
-      const obs = new MutationObserver(() => {
-        if (reTimer) clearTimeout(reTimer);
-        reTimer = setTimeout(reconcile, 450);
+        }, 450);
       });
       obs.observe(chatEl, { childList: true, subtree: true });
       window.addEventListener('pagehide', () => {
@@ -580,4 +673,5 @@ export function startStorytellerBridge(
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   ensureBridgeStarted();
 }
+
 

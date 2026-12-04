@@ -36,7 +36,6 @@ export interface ChatMessageLike {
   is_hidden?: boolean;
   message: string;
 }
-
 /** 读 chat 的能力（注入，便于单测 mock）。 */
 export type GetChatMessagesFn = (
   range: unknown,

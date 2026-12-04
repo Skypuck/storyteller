@@ -22,8 +22,8 @@ import type { ConfigPort, StorytellerConfig } from '../config/settings';
 /** 设置浮窗容器 id（不存在则自动创建）。 */
 export const SETTINGS_WINDOW_CONTAINER_ID = 'storyteller-settings-window';
 
-/** 持久化键名（localStorage）。 */
-export const STORAGE_KEY = 'storyteller.config';
+/** 持久化键名（localStorage，docs/11 §14.2）。 */
+export const STORAGE_KEY = 'storyteller.settings.v1';
 
 /** 面板字段规格（中文标签 / 键名 / 控件 / 范围 / 说明）。 */
 export interface PanelField {
@@ -161,6 +161,9 @@ export function renderSettingsWindow(
       <div style="padding:8px 10px">
         <div style="color:#8a93a8;font-size:11px;margin-bottom:6px">改完立即生效，无需刷新。设置会保存在浏览器里。</div>
         ${rows}
+        <div style="color:#5f6779;font-size:11px;margin-top:8px;padding-top:6px;border-top:1px solid #2c3242">
+          难度 DC 分档与清洗模型选择正在确认中，暂未开放（当前使用内置默认值）。
+        </div>
         <div style="display:flex;gap:8px;margin-top:10px">
           <button data-st-settings-reset style="flex:1;background:#141821;color:#ff7b72;border:1px solid #3a4152;border-radius:4px;padding:5px;cursor:pointer">恢复默认</button>
         </div>

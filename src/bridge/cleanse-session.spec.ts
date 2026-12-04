@@ -206,7 +206,7 @@ describe('runCleansingSession — 失败必须抛错（调用方放行原输入�
     const outcome = await runCleansingSession(th, '拿杯子', {
       difficulty: 1,
       targetDC: 12,
-      d20Rules: { nat20: 'normal', nat1: 'crit_fail', leisureImmuneNat1: true, advantageRule: 'normal' },
+      d20Rules: { nat20: 'normal', nat1: 'crit_fail', leisureImmuneNat1: true },
     });
     expect(outcome.diceResult.finalRoll).toBe(20);
     expect(outcome.diceResult.critType).toBe('none'); // 规则从 options 注入 → 不判大成功
@@ -239,5 +239,6 @@ describe('runCleansingSession — 失败必须抛错（调用方放行原输入�
     expect(new CleanseError('x', 'missing').generateRawSource).toBe('missing');
   });
 });
+
 
 

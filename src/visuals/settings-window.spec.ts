@@ -65,9 +65,9 @@ describe('R4.1 立即生效 — 面板写的就是 ConfigPort（单一真相源�
   });
 });
 
-describe('R4.3 持久化 — localStorage 键名 storyteller.config', () => {
-  it('键名常量为 storyteller.config', () => {
-    expect(STORAGE_KEY).toBe('storyteller.config');
+describe('R4.3 持久化 — localStorage 键名 storyteller.settings.v1', () => {
+  it('键名常量为 storyteller.settings.v1', () => {
+    expect(STORAGE_KEY).toBe('storyteller.settings.v1');
   });
 
   it('save 后 load 能读回（模拟 localStorage）', () => {

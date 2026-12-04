@@ -70,6 +70,17 @@ describe('R4.3 持久化 — localStorage 键名 storyteller.settings.v1', () =>
     expect(STORAGE_KEY).toBe('storyteller.settings.v1');
   });
 
+  it('PANEL_FIELDS 的数值项范围可用于就地校验（如超时 3–60，填 100 必被拒）', () => {
+    const f = PANEL_FIELDS.find((x) => x.key === 'cleanse.timeoutMs')!;
+    const outOfRange = 100;
+    expect(outOfRange > f.max!).toBe(true); // UI 据此弹「应在 3–60 之间」
+    const cfg = createConfigPort();
+    // 非法值不写配置（UI 的 validateAndCommit 依赖这个行为）
+    const r = cfg.set({ 'cleanse.timeoutMs': outOfRange * (f.scale ?? 1) });
+    expect(r.ok).toBe(false);
+    expect(cfg.get('cleanse.timeoutMs')).toBe(DEFAULT_CONFIG['cleanse.timeoutMs']);
+  });
+
   it('save 后 load 能读回（模拟 localStorage）', () => {
     const mem = new Map<string, string>();
     vi.stubGlobal('localStorage', {

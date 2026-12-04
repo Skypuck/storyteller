@@ -181,6 +181,7 @@ export function renderSettingsWindow(
         <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">${escapeHtml(f.hint)}</div>
         <input type="number" ${testId} value="${shown}" min="${f.min ?? ''}" max="${f.max ?? ''}"
                style="width:100%;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px" />
+        <div data-st-cfg-error="${String(f.key)}" style="color:#ff7b72;font-size:11px;margin-top:2px;display:none"></div>
         ${unit ? `<span style="color:#5f6779;font-size:11px">单位：${unit}；范围 ${f.min}–${f.max}</span>` : `<span style="color:#5f6779;font-size:11px">范围 ${f.min}–${f.max}</span>`}
       </div>`;
   }).join('');
@@ -201,7 +202,8 @@ export function renderSettingsWindow(
         <span style="color:#cfd6e6;font-size:12px;min-width:48px">${escapeHtml(f.label)}</span>
         <input type="number" data-st-dc="${f.key}" value="${dcByLevel[f.key]}" min="1" max="20"
                style="width:80px;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:3px" />
-      </div>`,
+      </div>
+      <div data-st-dc-error="${f.key}" style="color:#ff7b72;font-size:11px;text-align:right;display:none"></div>`,
   ).join('');
 
   const difficultyBlock = `
@@ -237,37 +239,73 @@ export function renderSettingsWindow(
     if (statusEl) statusEl.textContent = msg;
   };
 
-  // R4.1 + R4.2：改动即写配置（Zod 校验）；非法给人话提示
+  // R4.1 + R4.2：**边输边校验**（input 事件）+ **提示贴在输入框紧邻处** + 出错红边框
   container.querySelectorAll<HTMLInputElement>('[data-st-cfg]').forEach((input) => {
     const key = input.getAttribute('data-st-cfg') as keyof StorytellerConfig;
     const field = PANEL_FIELDS.find((f) => String(f.key) === String(key));
     if (!field) return;
-    const commit = (): void => {
+    const errEl = container.querySelector<HTMLElement>(`[data-st-cfg-error="${String(key)}"]`);
+
+    /** 就地展示错误（红字 + 红边框）或清除。 */
+    const showError = (msg: string | null): void => {
+      if (errEl) {
+        errEl.textContent = msg ?? '';
+        errEl.style.display = msg ? '' : 'none';
+      }
+      input.style.borderColor = msg ? '#ff7b72' : '#3a4152';
+    };
+
+    /** 校验 + 提交；返回是否合法。 */
+    const validateAndCommit = (silentSuccess: boolean): boolean => {
       if (field.kind === 'toggle') {
         const r = config.set({ [key]: input.checked } as Partial<StorytellerConfig>);
-        setStatus(r.ok ? `已更新：${field.label}` : `未能修改：${r.errors.join('；')}`);
-        return;
+        showError(r.ok ? null : `未能修改：${r.errors.join('；')}`);
+        if (r.ok && !silentSuccess) setStatus(`已更新：${field.label}`);
+        return r.ok;
       }
       if (field.kind === 'text') {
         const r = config.set({ [key]: input.value } as Partial<StorytellerConfig>);
-        setStatus(r.ok ? `已更新：${field.label}${input.value.trim() ? '' : '（留空 = 主模型）'}` : `未能修改：${r.errors.join('；')}`);
-        return;
+        showError(r.ok ? null : `未能修改：${r.errors.join('；')}`);
+        if (r.ok && !silentSuccess) {
+          setStatus(`已更新：${field.label}${input.value.trim() ? '' : '（留空 = 主模型）'}`);
+        }
+        return r.ok;
       }
+      // number
       const num = Number(input.value);
       const scale = field.scale ?? 1;
+      if (input.value.trim().length === 0) {
+        // 清空：不提交，提示要填
+        showError(`${field.label}：请填数字`);
+        return false;
+      }
       if (!Number.isFinite(num)) {
-        setStatus(`${field.label}：请填数字`);
-        return;
+        showError(`${field.label}：请填数字`);
+        return false;
       }
       if ((field.min !== undefined && num < field.min) || (field.max !== undefined && num > field.max)) {
-        setStatus(`${field.label}：应在 ${field.min}–${field.max} 之间`);
-        return;
+        showError(`${field.label}：应在 ${field.min}–${field.max} 之间`);
+        return false;
       }
       const value = Math.round(num * scale);
       const r = config.set({ [key]: value } as Partial<StorytellerConfig>);
-      setStatus(r.ok ? `已更新：${field.label}` : `未能修改：${r.errors.join('；')}`);
+      if (!r.ok) {
+        showError(`未能修改：${r.errors.join('；')}`);
+        return false;
+      }
+      showError(null);
+      if (!silentSuccess) setStatus(`已更新：${field.label}`);
+      return true;
     };
-    input.addEventListener('change', commit);
+
+    // 边输边判：非法立刻显示（不写配置）；合法才写入
+    input.addEventListener('input', () => {
+      validateAndCommit(true);
+    });
+    // change：失焦/回车时再跑一次并刷新底部状态文案
+    input.addEventListener('change', () => {
+      validateAndCommit(false);
+    });
   });
 
   // 难度档位
@@ -280,23 +318,39 @@ export function renderSettingsWindow(
     });
   }
 
-  // 各档 DC
+  // 各档 DC（同样：边输边校验 + 就地提示）
   container.querySelectorAll<HTMLInputElement>('[data-st-dc]').forEach((input) => {
     const sub = input.getAttribute('data-st-dc') as 'casual' | 'standard' | 'ironman';
-    input.addEventListener('change', () => {
+    const label = sub === 'casual' ? '休闲' : sub === 'standard' ? '标准' : '铁人';
+    const errEl = container.querySelector<HTMLElement>(`[data-st-dc-error="${sub}"]`);
+    const showError = (msg: string | null): void => {
+      if (errEl) {
+        errEl.textContent = msg ?? '';
+        errEl.style.display = msg ? '' : 'none';
+      }
+      input.style.borderColor = msg ? '#ff7b72' : '#3a4152';
+    };
+    const validateAndCommit = (silentSuccess: boolean): void => {
       const num = Number(input.value);
-      if (!Number.isFinite(num)) {
-        setStatus(`目标值：请填数字`);
+      if (input.value.trim().length === 0 || !Number.isFinite(num)) {
+        showError(`目标值：请填数字`);
         return;
       }
       if (num < 1 || num > 20) {
-        setStatus(`目标值：应在 1–20 之间`);
+        showError(`目标值：应在 1–20 之间`);
         return;
       }
       const next = { ...config.get('difficulty.dcByLevel'), [sub]: Math.round(num) };
       const r = config.set({ 'difficulty.dcByLevel': next });
-      setStatus(r.ok ? `已更新：${sub === 'casual' ? '休闲' : sub === 'standard' ? '标准' : '铁人'}档目标值` : `未能修改：${r.errors.join('；')}`);
-    });
+      if (!r.ok) {
+        showError(`未能修改：${r.errors.join('；')}`);
+        return;
+      }
+      showError(null);
+      if (!silentSuccess) setStatus(`已更新：${label}档目标值`);
+    };
+    input.addEventListener('input', () => validateAndCommit(true));
+    input.addEventListener('change', () => validateAndCommit(false));
   });
 
   // 恢复默认

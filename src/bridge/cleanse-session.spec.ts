@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CLEANSE_TIMEOUT_MS, CleanseError, extractJsonObject, resolveGenerateRaw, runCleansingSession } from './cleanse-session';
+import { DEFAULT_CONFIG } from '../config/settings';
 import { TavernHelperLike } from './tavern';
 
 /** 独立清洗会话单元测试 — 解析容错 / Zod 校验 / 掷骰接线 / 失败抛错。
@@ -34,8 +35,8 @@ const VALID_JSON = JSON.stringify({
 });
 
 describe('CLEANSE_TIMEOUT_MS — 超时阈值（owner 拍板 15s）', () => {
-  it('为 15000ms（2026-12-05 从 8000 放宽）', () => {
-    expect(CLEANSE_TIMEOUT_MS).toBe(15000);
+  it('为配置默认值（DEFAULT_CONFIG[cleanse.timeoutMs]，不钉死字面量）', () => {
+    expect(CLEANSE_TIMEOUT_MS).toBe(DEFAULT_CONFIG['cleanse.timeoutMs']);
   });
 });
 

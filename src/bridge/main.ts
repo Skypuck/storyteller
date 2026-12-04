@@ -20,7 +20,8 @@ import {
 } from './types';
 import { TavernHelperLike, requireTavernHelper } from './tavern';
 import { CleanseError, runCleansingSession } from './cleanse-session';
-import { installPromptInterceptors, PromptInterceptHandle } from './interceptor';
+import { installPromptInterceptors, PromptInterceptHandle, type ConfigReader } from './interceptor';
+import { createConfigPort } from '../config/settings';
 import { EVENTS } from './events';
 import { createEventSourceChannel } from './channel-eventsource';
 
@@ -133,7 +134,18 @@ export function startStorytellerBridge(
 
   void createEngine(config);
 
-  const liveConfig: BridgeConfig = { difficulty: config.difficulty, targetDC: config.targetDC };
+  // —— 配置层（S4.5）：唯一参数源；UI 以后直接调 configPort.set() 即生效 ——
+  const configPort = createConfigPort({
+    'difficulty.level': config.difficulty,
+    'difficulty.targetDC': config.targetDC,
+  });
+  /** 注入给各部件的配置读取器（不是模块级默认值，保证运行时可改）。 */
+  const readConfig: ConfigReader = (key) => configPort.get(key);
+
+  const liveConfig: BridgeConfig = {
+    difficulty: configPort.get('difficulty.level') as 0 | 1 | 2,
+    targetDC: configPort.get('difficulty.targetDC'),
+  };
   let cleanseStatus: CleanseStatus = { ok: null, chars: 0, rollLabel: '' };
   let lastCleansedInput: string | null = null;
   let lastEntry: FloorEntryData | null = null;
@@ -318,8 +330,7 @@ export function startStorytellerBridge(
     th,
     cleanseHandler,
     (m) => console.debug(m),
-    (rec) => {
-      // 每次事件触发都更新计数与 payload 摘要（owner 发一句话后可见是否触发）。
+    (rec) => {      // 每次事件触发都更新计数与 payload 摘要（owner 发一句话后可见是否触发）。
       bumpEvent(rec.event, rec.detail);
       // 取证：把最近一次实际读到的用户输入同步进自检区。
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data') {
@@ -335,6 +346,7 @@ export function startStorytellerBridge(
         renderOverlayNow('idle', null, '事件已触发，清洗进行中…');
       }
     },
+    readConfig,
   );
 
   // 事件源写进自检区（docs/09 §5.3：并入第一行；区分「注册失败」与「注册成功但不触发」）。

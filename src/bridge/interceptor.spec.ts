@@ -10,6 +10,7 @@ import {
   InterceptOutcome,
 } from './interceptor';
 import { getGlobalFn, registerEvent } from './events';
+import { DEFAULT_CONFIG } from '../config/settings';
 import type { EventChannel, EventHandler } from './channel-types';
 
 /**
@@ -423,6 +424,45 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
       dryRun: false,
     });
     expect(handle.lastReadSource()).toContain('最新用户楼');
+  });
+
+  it('注入链路真的通：注入 prefixLen 不同的 reader，写回定位精度随之变化', async () => {
+    const channel = stubChannel() as TestChannel;
+    const handler = vi.fn(
+      async (raw: string): Promise<InterceptOutcome> => ({
+        cleansed: true,
+        rawInput: raw,
+        finalInput: `洗过-${raw}`,
+        sourceEvent: 'x',
+      }),
+    );
+    // 原话：'ABCDEFGHIJ…'（前 10 字 ABCDEFGHIJ）
+    // 目标文本：'FGHIJxxxxx' → 不含前 10 字，但含前 5 字区以后的 'FGHIJ'
+    const raw = 'ABCDEFGHIJKLMNOP';
+    const target = 'FGHIJ-target-content';
+    const thCustom = { getChatMessages: () => [{ message_id: 9, message: raw, role: 'user' }] };
+
+    // 用 prefixLen=5（'ABCDE'）→ 目标不包含 → 未命中（直通）
+    const cfg5 = { 'writeBack.prefixLen': 5, 'idempotency.cacheMax': 20, 'probe.previewChars': 20 };
+    const reader5 = <K extends string>(k: K): never =>
+      (cfg5[k as keyof typeof cfg5] ?? DEFAULT_CONFIG[k as keyof typeof DEFAULT_CONFIG]) as never;
+    installPromptInterceptors(channel, thCustom, handler, () => undefined, undefined, reader5);
+    const chat1 = [{ role: 'user', content: target }];
+    await channel.emit('chat_completion_prompt_ready', { chat: chat1, dryRun: false });
+    expect(chat1[0].content).toBe(target); // 未命中，直通
+
+    // 换一个 channel + reader（prefixLen=6 仍不命中 'ABCDEF'）→ 用目标含前 6 字的构造验证命中
+    const channel2 = stubChannel() as TestChannel;
+    const raw2 = 'ABCDEFGHIJKLMNOP';
+    const target2 = 'ABCDEF-tail';
+    const th2 = { getChatMessages: () => [{ message_id: 9, message: raw2, role: 'user' }] };
+    const cfg6 = { 'writeBack.prefixLen': 6, 'idempotency.cacheMax': 20, 'probe.previewChars': 20 };
+    const reader6 = <K extends string>(k: K): never =>
+      (cfg6[k as keyof typeof cfg6] ?? DEFAULT_CONFIG[k as keyof typeof DEFAULT_CONFIG]) as never;
+    installPromptInterceptors(channel2, th2, handler, () => undefined, undefined, reader6);
+    const chat2 = [{ role: 'user', content: target2 }];
+    await channel2.emit('chat_completion_prompt_ready', { chat: chat2, dryRun: false });
+    expect(chat2[0].content).toBe(`洗过-${raw2}`); // prefixLen=6 'ABCDEF' 命中
   });
 });
 

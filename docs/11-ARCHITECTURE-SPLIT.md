@@ -360,7 +360,7 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 
 > **统一口径（Linger 定义）**：「用户可调项」= `SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 **1 项**（3 个子值归一个 UI 分组）。
 > **总项数：25 项**（`SETTINGS_FIELD_META` 实测 25 条；`StorytellerConfigSchema` 也 25 个字段，一一对应）。**注**：原第 24 项 `difficulty.targetDC`（单值 DC）已在 `8a844bd` 作为 DC 双源缺陷收敛移除（单一来源 = `difficulty.dcByLevel[level]`，见 `targetDCFor()`）；M2 上下文记忆新增 `context.keepRounds` + `context.hideFarFloors` 2 项。
-> **面板可见 18 项**：23 项中有 **5 项**标 `hidden: true`（面板不展示、配置能力保留、schema 不变），**实测名单**（`settings.ts:165` + `:181-184`）：
+> **面板可见 20 项**：25 项中有 **5 项**标 `hidden: true`（面板不展示、配置能力保留、schema 不变），**实测名单**（`settings.ts:165` + `:181-184`）：
 > - `difficulty.dcByLevel`（L165，owner 2026-12-05 拍板从面板移除：targetDC 由清洗判定给出，配置不参与掷骰；配置保留以备将来改「偏移量模式」）
 > - `writeBack.prefixLen`（L181）
 > - `idempotency.cacheMax`（L182）
@@ -374,7 +374,7 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 > **接入状态实测（2026-12-05 `b589e1e` 后）：已接入 25/25，全部生效。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：全部 25 项均已在 `main.ts` / `orchestrator.ts` / `interceptor.ts` / `settings-window.ts` / `overlay.ts` / `cleanse-session.ts` 中被实际读取，**无未接入项**。
 > ⚠️ `d20.advantageRule` **已传入 d20 但未参与判定逻辑**（`rollD20` 里只用了 nat20/nat1/leisureImmuneNat1，advantageRule 仅在 `D20Rules` 类型/默认值里）→ 语义待 S5 落实（见下方裁定）。
 
-#### A. 已接入调用点（23 项，全部生效）
+#### A. 已接入调用点（25 项，全部生效）
 
 | 参数名 | 默认 | 范围 | 接入点 |
 |---|---|---|---|
@@ -486,7 +486,7 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 
 **S4.5 验收点**：
 - `grep` 无魔数（15000 / 12 / 0–2 档位字面量等只出现在 `config/settings.ts`）；
-- `listFields()` 能列出全部 **23 项**参数（口径：`SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 1 项）；
+- `listFields()` 能列出全部 **25 项**参数（口径：`SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 1 项）；
 - **`cleanse.timeoutMs` 已接入 `runCleansingSession`**（否则「改参数生效」不成立）+ 补一个「注入不同 timeout → 实际窗口随之变化」的单测；
 - 单测：`set()` 非法值被拒、合法值生效、`subscribe` 被触发；
 - 现有 R1/R2 仍绿。
@@ -503,8 +503,8 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 
 ### 14.1 第一版项清单（7 组，其余留配置层后续补）
 
-> **数字口径**：配置层共 **23 项**，设置面板**展示 18 项**。5 项 `hidden: true`（实测：`difficulty.dcByLevel` + `writeBack.prefixLen` / `idempotency.cacheMax` / `probe.previewChars` / `selfCheck.previewChars`）。下列 7 组中，**第 4 组「各档 DC」已按 owner 拍板从面板移除**（见 §14.1 表注）。
-> 自防漂移：`settings.spec.ts:59` 已断言 `total - hidden === 18`，改漏了会直接测试失败。
+> **数字口径**：配置层共 **25 项**，设置面板**展示 20 项**。5 项 `hidden: true`（实测：`difficulty.dcByLevel` + `writeBack.prefixLen` / `idempotency.cacheMax` / `probe.previewChars` / `selfCheck.previewChars`）。下列 7 组中，**第 4 组「各档 DC」已按 owner 拍板从面板移除**（见 §14.1 表注）。
+> 自防漂移：`settings.spec.ts:59` 已断言 `total - hidden === 20`，改漏了会直接测试失败。
 >
 > **📐 口径声明（权威裁决依据）**：面板可见项数 = `CONFIG_META.length` − `hidden` 项数，由 `settings.spec` 断言守护（当前 23 − 5 = 18）。**若本文档数字与测试断言不一致，以测试为准并立即修正本文档。**
 

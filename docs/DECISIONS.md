@@ -208,4 +208,16 @@
   - 自检精简约 6 行；check 全绿 + build + push；文档同步；owner 傻瓜版验证步骤。
 - **原因**：owner 最终澄清；与龙血玄黄模式一致（插件形态安装、大量能力通过助手/脚本机制提供）；唯一同时满足「扩展安装 + 助手效果」的路径。
 
+---
 
+## ADR-021：内核重新定义 + 落位形态③（kernel 门面）+ 删旧 EngineKernel（owner 拍板，2026-12-05）
+
+- **背景**：审计发现旧 `EngineKernel`（快照/回滚/钩子调度）**完全空转** —— `main.ts` 曾 `void createEngine(config)` 丢弃实例，`runTurn` 全仓零调用，主链直接走 `cleanse-session` 的 `rollD20`。owner 裁定「旧内核完全无用可不考虑接回」，并给出新定义：「**内核的意义在于实现小会话通过一定的推理和工具链调用修剪并回复有效的提示词**」。
+- **决定**：
+  - **内核 = 现有清洗链**：`src/kernel/refinePrompt(rawInput, params, deps) => Promise<RefinedPrompt>`，串「推理（清洗提示词）→ 小会话（注入 generateRaw）→ 修剪（parseJudgment + Zod）→ 工具链（rollD20）→ 产出有效提示词（composeCleansedUserInput）」。**不新增逻辑**（五步全是既有实现，原先被拆成 cleanse/adjudicate/writeBack 三个注入点在编排器里串）。
+  - **落位形态 ③**：不搬目录、不接回旧内核；新增 `src/kernel/{refine-prompt,generate-capable,index}.ts` 作门面。**纯净性靠注入**：`KernelDeps.generateRaw` 是最小能力接口，bridge 侧 `th` 结构化满足（Linger 裁定方案 A；不用 type-only import，保证可 grep 验证）。
+  - **删除旧内核**：`EngineKernel.ts` + spec（8 例）、`createEngine`、`createD20AdjudicatorPlugin` 装配层；**测试 170 → 162**（预期下降，非回归）。
+  - **删除 IPlugin 孤儿类型**：`IPlugin`/`PluginMeta`/`PluginMetaSchema`/`HookFn`/`HookName`/`HOOK_RESULT_SCHEMAS` + 只服务钩子的 Schema（`UserInputExtraction`/`PacingCheckResult`/`StoryEvent`/`WorldState`/`EngineContext`/`SnapshotEntry`/`TurnInput`/`TurnResult`）。**保留** `DiceRequest`/`DiceResult`/`DifficultyLevel` 等在用契约。
+  - **`AGENTS.md §2.3` 改写**：「一切皆插件」→「部件职责与替换形态」（3.1 边界清晰可替换 / 3.2 `IPlugin` 或 `Port` 两形态按是否需要内核调度分流 / 3.3 内核定义 + 3.3a 插件为预留形态、当前无调度器、不得声称支持注册 / 3.3b D20 归内核工具链 / 3.4 外壳 / 3.5 禁第二套并行路径 / 3.5a 删除前 grep + Reviewer 复核）。
+  - **编排（orchestrator）与 UI 是壳**：零推理、零修剪、零产提示词（`OrchestratorDeps` 五项全注入可证）。
+- **原因**：让「内核」从文档概念变成代码里真实存在的一个函数，消除「文档说一套、代码另一套」的漂移根因；同时保留纯净性可机械验证（kernel 不 import bridge / DOM / 酒馆 API）。

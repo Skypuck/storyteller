@@ -115,7 +115,8 @@ describe('resolveGenerateRaw — 取值顺序（先对象成员 → 再全局回
     const th = thWithoutGenerateRaw();
     vi.stubGlobal('generateRaw', async () => '{}');
     try {
-      const r = resolveGenerateRaw(th);
+      // 内核不直接读 window：全局回落到通过 getGlobalFn 注入
+      const r = resolveGenerateRaw(th, (name) => (globalThis as Record<string, unknown>)[name]);
       expect(r.source).toBe('global');
       expect(typeof r.fn).toBe('function');
     } finally {

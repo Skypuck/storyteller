@@ -18,6 +18,8 @@
    - `2 - 铁人（Ironman）`：无论是否为确定性表达，强制进入 D20 掷骰检定；禁止通过输入直接改写任何世界状态。
 2. **D20 掷骰器输入/输出契约：**
    - 输入：`difficulty (0|1|2)`、`targetDC (1-20)`、`advantageState ('normal'|'advantage'|'disadvantage')`、`forcedOutcome ('none'|'auto_success'|'auto_fail')`。
+   - **targetDC 的单一来源（`8a844bd` 收敛）**：targetDC **不是独立配置项**，而是按当前档位从 `difficulty.dcByLevel[levelKey(difficulty.level)]` 派生（`config/settings.ts` 的 `targetDCFor(cfg)`）；**无单独的「目标 DC」配置、无 override 概念**。`liveConfig.targetDC` 仅为每轮从 `configPort.all()` 重算的派生镜像。
+   - **优劣势优先级（Linger 裁定）**：`advantageState` 以清洗判定产出为准；仅当判定未给出有效值时，才用配置 `d20.advantageRule` 兜底（配置绝不覆盖判定）。
    - 输出：`success (boolean)`、`delta (number)`、`finalRoll (number)`、`critType ('none'|'nat20'|'nat1')`。
 3. **0-20 程度量级提示词刻度（随裁决注入主会话）：**
    - `0-2`：微弱波澜 / 勉强收场

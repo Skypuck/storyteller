@@ -61,8 +61,7 @@
 [用户在酒馆发送消息]
    │
    ▼ ① 事件注册（ADR-020：ST 扩展主窗口 + eventSource 收事件）
-   └─► SillyTavern.getContext().eventSource.on(...)（唯一需原生 eventSource 的部分，豁免限此项）
-   │
+   └─► SillyTavern.getContext().eventSource.on(...)（唯一需原生 eventSource 的部分，豁免限此项）   │
    ▼ ② message_sent —— 仅记录发送意图 + **锚点 chat_id**（不改写）
    ├─► 回调参数 chat_id = 消息在 chat 数组的下标（ST script.js L5917），最可靠锚点
    │
@@ -90,6 +89,7 @@
 ```
 
 关键事实（docs/08/09 实证，勿再凭推断）：
+- **内核定义（owner 2026-12-05，docs/14）**：「**小会话通过推理和工具链调用，修剪并回复有效的提示词**」= `src/kernel/refinePrompt()`。五步：推理（清洗提示词）→ 小会话（注入的 generateRaw）→ 修剪（parseJudgment + Zod）→ 工具链（rollD20）→ 产出有效提示词（composeCleansedUserInput）。内核内禁 `window`/DOM/酒馆 API；旧 `EngineKernel`（快照/钩子调度）已删除。
 - **玩家原话取法（铁律）**：`generate_data.prompt` **禁止**用来取玩家输入；唯一可靠来源是 ST chat 数组（`getChatMessages` + MESSAGE_SENT 锚点，三级取法）。
 - **运行形态**：ST 扩展安装（manifest + 根 index.js）→ **主窗口**；效果层（清洗 / 注入 / 读写消息 / UI）一律走酒馆助手 `TavernHelper`；仅「收发送事件」用原生 eventSource（ADR-020 豁免限此项）。
 - `TavernHelper.generateRaw` 是**真实成员**（`@types/function/index.d.ts` readonly generateRaw）；清洗子会话走对象成员，取不到再回落全局（`resolveGenerateRaw`，来源写进自检区）。

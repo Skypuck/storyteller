@@ -1,8 +1,5 @@
-import { defaultEngineContext } from '../kernel/types';
-import { EngineKernel } from '../kernel/EngineKernel';
-import { createD20AdjudicatorPlugin } from '../plugins/d20-adjudicator';
-import { CleansedJudgment } from '../pipeline/types';
 import { DiceResult } from '../kernel/types';
+import { CleansedJudgment } from '../pipeline/types';
 import { buildDifficultyEntry, buildStatusEntry } from '../visuals/entries';
 import { renderOverlay } from '../visuals/overlay';
 import {
@@ -82,11 +79,6 @@ export function ensureBridgeStarted(
   return true;
 }
 
-export function createEngine(config: BridgeConfig = DEFAULT_BRIDGE_CONFIG): EngineKernel {
-  const kernel = new EngineKernel(defaultEngineContext(config.difficulty));
-  kernel.registerPlugin(createD20AdjudicatorPlugin());
-  return kernel;
-}
 
 /** 清洗状态（浮层圆点）。 */
 export interface CleanseStatus {

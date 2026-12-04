@@ -359,49 +359,52 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 ### 13.1 参数表（**已对齐 `src/config/settings.ts` 实际实现**，2026-12-05 复核）
 
 > **统一口径（Linger 定义）**：「用户可调项」= `SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 **1 项**（3 个子值归一个 UI 分组）。
-> **总项数：24 项**（`SETTINGS_FIELD_META` 实测 24 条；`StorytellerConfigSchema` 也 24 个字段，一一对应）。
-> **接入状态实测（2026-12-05 S4.5 收口后）：已接入 11/24，实质生效 10/24。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：已接 = `cleanse.timeoutMs` / `difficulty.level` / `difficulty.targetDC` / `d20.nat20` / `d20.nat1` / `d20.leisureImmuneNat1` / `d20.advantageRule` / `writeBack.prefixLen` / `idempotency.cacheMax` / `probe.previewChars` / `selfCheck.previewChars`；未接 13 项见 B 表。
+> **总项数：23 项**（`SETTINGS_FIELD_META` 实测 23 条；`StorytellerConfigSchema` 也 23 个字段，一一对应）。**注**：原第 24 项 `difficulty.targetDC`（单值 DC）已在 `8a844bd` 作为 DC 双源缺陷收敛移除（单一来源 = `difficulty.dcByLevel[level]`，见 `targetDCFor()`）。
+> **面板可见 19 项**：23 项中有 4 项属内部实现参数（`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax`），在设置面板中 `hidden: true`（**配置能力保留、schema 不变、仅面板不展示**）。即：**配置共 23 项，面板显示 19 项**——两个数字以本节为准。
+> **接入状态实测（2026-12-05 `8a844bd` 后）：已接入 23/23，全部生效。**
+> **接入状态实测（2026-12-05 `8a844bd` 后）：已接入 23/23，全部生效。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：全部 23 项均已在 `main.ts` / `orchestrator.ts` / `interceptor.ts` / `settings-window.ts` / `overlay.ts` / `cleanse-session.ts` 中被实际读取，**无未接入项**。
 > ⚠️ `d20.advantageRule` **已传入 d20 但未参与判定逻辑**（`rollD20` 里只用了 nat20/nat1/leisureImmuneNat1，advantageRule 仅在 `D20Rules` 类型/默认值里）→ 语义待 S5 落实（见下方裁定）。
 
-#### A. 已接入调用点（11 项）
+#### A. 已接入调用点（23 项，全部生效）
 
-| 参数名 | 默认 | 范围 | 接入点 | 接入步骤 |
-|---|---|---|---|---|
-| `cleanse.timeoutMs` | 15000 | 3000–60000 | cleanse-session.ts / main.ts（`runCleansingSession` 运行时读，改配置即生效） | ✅ S4.5 已接 |
-| `difficulty.level` | 1 | 0–2 | main.ts（`configPort.get`） | ✅ 已接 |
-| `difficulty.targetDC` | 12 | 1–20 | main.ts（`configPort.get`） | ✅ 已接 |
-| `d20.nat20` | crit_success | enum | main.ts → `d20Rules` → `rollD20` | ✅ 已接（生效） |
-| `d20.nat1` | crit_fail | enum | 同上 | ✅ 已接（生效） |
-| `d20.leisureImmuneNat1` | true | boolean | 同上 | ✅ 已接（生效） |
-| **`d20.advantageRule`** | normal | enum | main.ts → `d20Rules`（**已传入但 d20 内部尚未消费**） | ⚠️ **未生效** + 语义待定（见下方裁定） |
-| `writeBack.prefixLen` | 10 | 3–50 | interceptor.ts | ✅ 已接 |
-| `idempotency.cacheMax` | 20 | 4–200 | interceptor.ts | ✅ 已接 |
-| `probe.previewChars` | 20 | 5–200 | interceptor.ts | ✅ 已接 |
-| `selfCheck.previewChars` | 40 | 5–200 | main.ts / overlay.ts | ✅ 已接 |
+| 参数名 | 默认 | 范围 | 接入点 |
+|---|---|---|---|
+| `cleanse.timeoutMs` | 15000 | 3000–60000 | cleanse-session.ts / main.ts / settings-window.ts |
+| `cleanse.enabled` | true | — | orchestrator.ts / settings-window.ts |
+| `cleanse.model` | '' (空=主模型) | 自由文本 | main.ts / settings-window.ts |
+| `cleanse.temperature` | null | 0–2 | main.ts |
+| `cleanse.maxChatHistory` | 0 | 0–50 \| 'all' | main.ts |
+| `cleanse.failureStrategy` | passthrough | enum | orchestrator.ts |
+| `difficulty.level` | 1 | 0–2 | main.ts / settings-window.ts |
+| `difficulty.dcByLevel` | `{casual:10,standard:12,ironman:15}` | object（**算 1 项**，**唯一 DC 来源**） | main.ts（`targetDCFor`）/ settings-window.ts |
+| `d20.advantageRule` | normal | enum | main.ts（→ `defaultAdvantageState` 兜底，判定优先） |
+| `d20.nat20` | crit_success | enum | main.ts（→ d20Rules，生效） |
+| `d20.nat1` | crit_fail | enum | 同上 |
+| `d20.leisureImmuneNat1` | true | boolean | 同上 |
+| `writeBack.enabled` | true | boolean | orchestrator.ts / settings-window.ts |
+| `intercept.scope` | all | enum | orchestrator.ts |
+| `selfCheck.show` | true | boolean | main.ts / overlay.ts / settings-window.ts |
+| `selfCheck.lineLimit` | 6 | 3–20 | main.ts / overlay.ts / settings-window.ts |
+| `selfCheck.showProbe` | false | boolean | main.ts / overlay.ts / settings-window.ts |
+| `writeBack.prefixLen` | 10 | 3–50 | interceptor.ts / main.ts |
+| `idempotency.cacheMax` | 20 | 4–200 | interceptor.ts / orchestrator.ts |
+| `probe.previewChars` | 20 | 5–200 | interceptor.ts |
+| `selfCheck.previewChars` | 40 | 5–200 | main.ts / overlay.ts |
+| `dice.dcMin` | 1 | 1–20 | main.ts |
+| `dice.dcMax` | 20 | 1–20 | main.ts |
 
-> **计数说明**：按「代码里真的读了配置」计 = **11 项**（含 `d20.advantageRule`，但它只传不用，实质生效的是 10 项）。此前「3 项」「8 项」的数字均为 S4.5 前的旧值，作废。
+**合计 23 项，全部已接入；无未接入项。**
 
-#### B. 已入 schema 但**尚未接入**调用点（13 项）
+#### B. 尚未接入（0 项）
 
-> 接入步骤：**S5 提炼 Orchestrator 时统一接**（编排器正是读这些参数的地方）。
+无。所有 23 项参数均已接入业务代码（`8a844bd` 后实测 23/23）。
 
-| 参数名 | 默认 | 类型/范围 | 用途 | 计划接入步骤 |
-|---|---|---|---|---|
-| `cleanse.enabled` | true | boolean | 是否启用清洗（false = 完全直通） | S5 |
-| `cleanse.model` | main | enum main\|light\|custom | 清洗模型 | S5 |
-| `cleanse.temperature` | null | number? 0–2 | 会话温度（null = 宿主默认） | S5 |
-| `cleanse.maxChatHistory` | 0 | number 0–50 \| 'all' | 携带历史条数（0 = 不带） | S5 |
-| `cleanse.failureStrategy` | passthrough | enum passthrough\|fallback | 失败降级策略（默认 R2） | S5 |
-| `difficulty.dcByLevel` | `{casual:10, standard:12, ironman:15}` | object（**算 1 项**） | 各档默认 DC | S5 |
-| `writeBack.enabled` | true | boolean | 是否写回提示词 | S5 |
-| `intercept.scope` | all | enum all\|nonTrivial | 拦截范围（全拦 / 只拦有难度） | S5 |
-| `selfCheck.show` | true | boolean | 自检区是否显示 | S5 |
-| `selfCheck.lineLimit` | 6 | number 3–20 | 自检行数上限（防膨胀） | S5 |
-| `selfCheck.showProbe` | false | boolean | 是否显示探针明细 | S5 |
-| `dice.dcMin` | 1 | number 1–20 | DC 合法范围下界（单一源） | S5 |
-| `dice.dcMax` | 20 | number 1–20 | DC 合法范围上界（单一源） | S5 |
+#### ⚠️ DC 单一来源（`8a844bd` 收敛）
 
-**合计 24 项**（A11 + B13）。接入进度：**S5 完成后 24/24 全部接入**（`advantageRule` 于 S5 补上「判定缺失才兜底」分支，现已实质生效；判定优先语义见 docs/02 §4.1）。
+- **唯一 DC 来源 = `difficulty.dcByLevel[levelKey(difficulty.level)]`**，通过 `targetDCFor(cfg)` 取（`settings.ts:190`）。
+- 原 `difficulty.targetDC`（单值）已删除（grep 零残留）；`liveConfig.targetDC` **仅为派生镜像**（`main.ts:154` 初算、`:266` 改档重算，均调 `targetDCFor(configPort.all())`）。
+- `handleDifficultyChange`（`main.ts:244-252`）只写 `difficulty.dcByLevel[该档]`，**不再写单值**。
+- 配置项总数 **24 → 23**（移除 `difficulty.targetDC`）。
 
 #### ⚠️ `d20.advantageRule` 语义优先级（Linger 裁定，S5 前置约束）
 
@@ -472,16 +475,100 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 
 **S4.5 验收点**：
 - `grep` 无魔数（15000 / 12 / 0–2 档位字面量等只出现在 `config/settings.ts`）；
-- `listFields()` 能列出全部 **24 项**参数（口径：`SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 1 项）；
+- `listFields()` 能列出全部 **23 项**参数（口径：`SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 1 项）；
 - **`cleanse.timeoutMs` 已接入 `runCleansingSession`**（否则「改参数生效」不成立）+ 补一个「注入不同 timeout → 实际窗口随之变化」的单测；
 - 单测：`set()` 非法值被拒、合法值生效、`subscribe` 被触发；
 - 现有 R1/R2 仍绿。
 
-> **其余 13 项**（`cleanse.enabled/model/temperature/maxChatHistory/failureStrategy` / `difficulty.dcByLevel` / `writeBack.enabled` / `intercept.scope` / `selfCheck.show/lineLimit/showProbe` / `dice.dcMin/Max`）**接入状态不在 S4.5 阻塞项内**，留到 **S5** 核（编排器正是读这些参数的地方，提前接会重复改）。接入进度：**现状 11/24（实质生效 10/24）→ S5 后 24/24**。
+> **其余 13 项** 已在 S5 全部接入（现状 23/23）。
 
 ---
 
-## 十四、给 owner 的一句话总结
+## 十四、配置设置面板规格（2026-12-05 owner 拍板：现在就加）
+
+> owner 原话：「关于要不要现在就给配置加一个小设置面板，现在加吧」。
+> 位置：现有可拖动设置浮窗（`src/visuals/settings-window.ts`）内。
+> 核心要求：**无编程经验也能自己调、不出错**；改完下一轮发送即生效；有中文人话校验。
+
+### 14.1 第一版项清单（7 组，其余留配置层后续补）
+
+> **数字口径**：配置层共 **23 项**（含内部参数），设置面板**展示 19 项**（4 项内部参数 `hidden: true`：`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax`）。下列 7 组均在“可见 19”内。
+
+| # | 中文标签 | 键名 | 控件 | 范围/默认 | 说明文案（直接给 UI 用） |
+|---|---|---|---|---|---|
+| 1 | 清洗超时（秒） | `cleanse.timeoutMs` | 数字 | 3–60，默认 **15** | 「清洗最多等这么久，超时就直通你的原话，不会卡住」 |
+| 2 | 启用清洗 | `cleanse.enabled` | 开关 | 默认**开** | 「关掉后完全不动你的话（只保留界面观察）」 |
+| 3 | 启用写回 | `writeBack.enabled` | 开关 | 默认**开** | 「关掉后只看不改：界面显示清洗结果，但不修改发给 AI 的内容」 |
+| 4 | 各档 DC | `difficulty.dcByLevel` | 3 个数字 | 休闲/标准/铁人，各 1–20 | 「不同难度下的目标值，数字越大越难」（**无独立「目标 DC」项**：三档各自一个值，当前取哪档由上方难度档位决定） |
+| 5 | 清洗模型 | `cleanse.model` | 文本（自由填写） | 留空 = 用主模型 | 「留空就用你当前的主模型；也可以填模型名（更快）」 |
+| 6 | 自检区 | `selfCheck.show` / `selfCheck.lineLimit` / `selfCheck.showProbe` | 开关 + 数字(1–20) + 开关 | 开 / 6 / 关 | 「界面上那块“自检”信息的显示控制」 |
+| 7 | 恢复默认 | — | 按钮 | — | 「一键把所有设置还原成默认值」 |
+
+**两处 schema 对齐（owner 已拍板，Dev 按此改）**：
+1. **难度档位保持现有 3 档，不扩 4 档**（owner 明确：「我从未说过面板要四档」）。面板只展示 **休闲 / 标准 / 铁人** 三档及其 DC；`difficulty.level` 范围（0–2）与 d20 三档权限矩阵**一律不动**。`difficulty.dcByLevel` 保持 `{casual, standard, ironman}` 三键，范围 1–20。
+2. **`cleanse.model` 改为自由文本**（从 enum `main|light|custom` 改为 `string`，**空字符串 = 用主模型**）。面板为文本输入框 + 说明「留空就用当前主模型」。校验：无限制（空合法）；若非空可作提示性校验（如含空格时提醒「模型名通常不含空格」），但不阻断。
+
+### 14.2 持久化方案与键名（必须写明，owner 明确要求）
+
+**首选：`localStorage`**
+- 键名：**`storyteller.settings.v1`**
+- 值：`JSON.stringify(StorytellerConfig)`（与 `DEFAULT_CONFIG` 同形）
+- 理由：酒馆扩展的 `extensionSettings` 需服务端保存（`saveSettingsDebounced`），而 `localStorage` 在浏览器端即时可用、无需等服务器、刷新即保留；且不污染酒馆的设置文件。
+- 读写时机：启动时 `load()` 合并默认值（缺字段用默认，多余字段丢弃）；每次 `set()` 成功后立即 `save()`。
+- 兼容：`v1` 后缀便于将来结构升级（读到旧版本号则丢弃重来，不崩）。
+
+**备选（若 owner 要求跟随账号/跨设备）：`extensionSettings['storyteller']`**
+- 通过 `SillyTavern.getContext().extensionSettings` 读写 + `saveSettingsDebounced()`；键名 `storyteller`。
+- 代价：依赖酒馆保存机制，刷新可能滞后；且需扩展已在 `manifest.json` 声明。
+
+**实现方式**：扩展 `SettingsStore` 接口（`src/config/settings.ts` 已有 `load()/save()`），新增一个 `createLocalStorageSettingsStore()` 实现即可，**其余部件零改动**（这正是 docs/11 §13.3 预留位的价值）。
+
+### 14.3 校验规则（中文人话提示，不静默不崩）
+
+| 键 | 校验 | 失败提示（直接给 UI） |
+|---|---|---|
+| `cleanse.timeoutMs` | 3000–60000 整数 | 「超时应在 3–60 秒之间」 |
+| `difficulty.dcByLevel.*` | 1–20 整数 | 「目标值应在 1–20 之间」 |
+| `selfCheck.lineLimit` | 1–20 整数 | 「行数应在 1–20 之间」 |
+| `cleanse.enabled` / `writeBack.enabled` / `selfCheck.show` / `showProbe` | boolean | 开关控件天然合法 |
+| `cleanse.model` | 自由文本，空合法 | 空 = 主模型；非空时若含空格可提示「模型名通常不含空格」（不阻断） |
+
+**实现**：复用 `SettingsCenter.set()`（已内置 Zod，失败返 `{ok:false,error}` 且**旧值不变**）。UI 把 `error` 转成上表的中文文案即可，**不要**直接把 Zod 英文错误抛给用户。
+
+### 14.4 立即生效的保障（关键，owner 硬要求）
+
+| 参数 | 生效方式 | 证据 |
+|---|---|---|
+| `cleanse.timeoutMs` | `runCleansingSession` 每次调用都 `readConfig('cleanse.timeoutMs')` | main.ts:271（已是运行时读） |
+| `d20.*` | 每次调用 `readConfig` | main.ts:274-277 |
+| `difficulty.*` | `configPort.get` | main.ts:146-147 |
+| `writeBack.enabled` | **待接入**（S6/S7 时接） | — |
+| `cleanse.enabled` | **待接入** | — |
+| `selfCheck.*` | **待接入** | — |
+
+**结论**：超时与难度已是「改完下轮即生效」；其余 6 项需在接入后才能做到「立即生效」——**面板实现时若某项还没接入，必须禁用或标注「待接入」，不得让用户改了没效果**。
+
+### 14.5 面板 UI 要求
+
+1. **默认收起**（与现有设置浮窗一致，点⚙展开）；
+2. **可拖动、可关闭**（复用 `visuals/drag.ts`）；
+3. **不遮挡聊天**（固定在右上，`z-index` 合适，宽度 ≤ 420px）；
+4. **样式与现有浮窗一致**（背景 `#1f2430`、边框 `#3a4152`、字号 13px）；
+5. **中文标签，不出现变量名**（写「清洗超时」不写 `cleanse.timeoutMs`）；
+6. **每组下方有说明文案**（用 §14.1 的文案）；
+7. **恢复默认按钮**需二次确认（避免误点丢失配置）。
+
+### 14.6 与 R1/R2/R3 的关系（不得破坏）
+
+| 基线 | 面板改动后的保障 |
+|---|---|
+| **R1 连发不串** | 面板只改配置，不碰锚点/幂等逻辑；`inFlight` 互斥不变 |
+| **R2 失败直推** | `fallbackPolicy` 默认 `passthrough` 不变；超时放宽后仍 catch 后直通 |
+| **R3 楼层内嵌层** | 面板只控制显隐（`selfCheck.show`），不删楼层条目；楼层面板由 `message.extra` 恢复，不受配置面板影响 |
+
+---
+
+## 十五、给 owner 的一句话总结
 
 拆成 **7 个部件 + 1 个编排**：事件通道、输入捕获、清洗会话、判定解析、掷骰、写回、UI 各管一件事，4 个能纯函数化单独测试，3 个必须连着酒馆跑。任一部件坏了或要换实现，只动它自己、其余不动，且任何失败都直推原输入不卡人。迁移分 8 步，先动零风险的纯函数，最后换组合根，每步都跑测试 + 可回退。
 

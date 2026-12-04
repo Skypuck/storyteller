@@ -14,6 +14,7 @@
 - **✅ 最终定案（2026-12-05 深夜，ADR-020 取代 ADR-018/019）**：owner 最终澄清「ST 扩展安装通道 + 酒馆助手实现效果，两者都要」（A/B 是伪二选一）。实现已改回：安装 = ST 扩展（manifest + 根 index.js）；事件 = `SillyTavern.getContext().eventSource.on`（ADR-020 豁免限「收发送事件」一项）；效果层（清洗 generateRaw / 注入 injectPrompts / 读写消息 / UI 主窗口 DOM）一律走酒馆助手；时序乙 + preferLast(eventMakeLast) + 幂等(handledRaws) 保持。85 测试全绿。
 - **P1（2026-12-05，Linger 放行）已完成**：docs/01 补「发送→拦截→清洗→掷骰→改写→主模型」管线；docs/02 补事件系统/拦截器契约与可视化诊断模块；DECISIONS 加 ADR-017（事件职责分工 + generateRaw 取值）；自检精简到约 6 行（删恒 true「助手有/无」、探针日志不进 UI、事件注册并入事件源行）；改写点注释（generate_after_data / chat_completion_prompt_ready 二选一，message_sent 仅记录）。
 
+- **架构落位完成（ADR-021，2026-12-05）**：owner 重新定义内核 =「小会话 + 推理 + 工具链 → 修剪并产出有效提示词」，落位形态 ③：新增 `src/kernel/refinePrompt()` 门面（不新增逻辑，五步全是既有实现）；**删除旧 `EngineKernel`**（空转）+ `createEngine` + `createD20AdjudicatorPlugin` 装配层 + `IPlugin` 孤儿类型；`AGENTS.md §2.3` 改为「部件职责与替换形态」（IPlugin/Port 两形态 + 禁第二套并行路径 + 删除前取证）。**测试 170 → 162**（删旧内核 8 例，预期下降非回归）。
 ## 已完成模块
 | 模块 | 位置 | 说明 |
 |---|---|---|
@@ -64,4 +65,5 @@
 ## 下一步计划
 1. **owner 酒馆实测验收（最终定案 ADR-020：扩展安装 + eventSource 收事件 + 时序乙）**：按 README 以 ST 扩展通道安装，发一句话 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 楼层式条目（原话 + 下拉看润色后提示词/判定/掷骰）→ AI 回复与裁决一致。若事件没收到/没改写/卡住，按自检区（事件源含「SillyTavern eventSource」、状态机、每事件计数、最近 payload）定位。
 2. 里程碑 2：节奏控制器/叙事者、结构化状态改写（on_user_input / on_state_validate 钩子）、记忆 Wiki、事件/清洗链路收成插件（docs/09 §三.5）、docs/01/02 完整管线收口。
+
 

@@ -1,11 +1,13 @@
 import {
   CleansedJudgment,
-  CleansedJudgmentFromLlmSchema,
-  CleansedJudgmentSchema,
 } from '../pipeline/types';
 import { DiceRequest, DifficultyLevel } from '../kernel/types';
 import { rollD20 } from '../plugins/d20-adjudicator/d20';
 import type { D20Rules } from '../plugins/d20-adjudicator/d20';
+import { extractJsonObject, parseJudgment } from '../pipeline/parse';
+
+// S2（docs/11）：解析已抽到 src/pipeline/parse/，此处 re-export 保持向后兼容。
+export { extractJsonObject };
 import {
   CLEANSE_SYSTEM_PROMPT,
   buildCleanseUserPrompt,
@@ -81,28 +83,6 @@ export interface CleanseOutcome {
 const DIFFICULTY_LABELS: Record<DifficultyLevel, string> = { 0: '休闲', 1: '标准', 2: '铁人' };
 
 /** 从 LLM 原始输出中提取 JSON（容忍 ```json 代码块与前后杂字）。 */
-export function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim();
-  // 去掉 ```json ... ``` 围栏
-  const fenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
-  const attempt = (s: string): unknown => {
-    try {
-      return JSON.parse(s);
-    } catch {
-      return undefined;
-    }
-  };
-  const direct = attempt(fenced);
-  if (direct !== undefined) return direct;
-  // 退化：截取第一个 { 到最后一个 }
-  const start = fenced.indexOf('{');
-  const end = fenced.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    return attempt(fenced.slice(start, end + 1));
-  }
-  return undefined;
-}
-
 /** 带超时的 Promise 包装（超时抛错，由调用方放行原输入）。 */
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -188,17 +168,16 @@ export async function runCleansingSession(
   }
   const text = typeof raw === 'string' ? raw : String(raw ?? '');
 
-  // 解析 + Zod 校验（外部 LLM 输出不可信 → 失败即抛，不猜）。
-  const parsed = extractJsonObject(text);
-  if (parsed === undefined) {
-    throw new CleanseError('清洗会话输出不是合法 JSON。', resolved.source);
+  // P3（S2 拆分）：解析交给纯函数模块；失败包装为 CleanseError（带 source）供调用方直通。
+  let judgment: CleansedJudgment;
+  try {
+    judgment = parseJudgment(text, options.difficulty);
+  } catch (err) {
+    throw new CleanseError(
+      err instanceof Error ? err.message : String(err),
+      resolved.source,
+    );
   }
-  // LLM 只产出判定信息（difficulty 由全局设置注入）。
-  const fromLlm = CleansedJudgmentFromLlmSchema.parse(parsed);
-  const judgment: CleansedJudgment = CleansedJudgmentSchema.parse({
-    ...fromLlm,
-    difficulty: options.difficulty,
-  });
 
   // 喂给掷骰器（owner 拍板 ②：清洗结果必须能直接进 D20）。
   // 难度以全局设置为准（保证 UI 设置生效），其余来自清洗判定。

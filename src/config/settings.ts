@@ -46,9 +46,7 @@ export const StorytellerConfigSchema = z.object({
 
   /** 当前难度档位（0 休闲 / 1 标准 / 2 铁人）。 */
   'difficulty.level': z.number().int().min(0).max(2),
-  /** 目标 DC（与档位联动的基准值）。 */
-  'difficulty.targetDC': z.number().int().min(DC_RANGE.min).max(DC_RANGE.max),
-  /** 各档位对应的 DC（UI 可分别调）。 */
+  /** 各档位对应的 DC（**单一真相源**：机内一律取 dcByLevel[level]，不再有单值 targetDC）。 */
   'difficulty.dcByLevel': z.object({
     casual: z.number().int().min(DC_RANGE.min).max(DC_RANGE.max),
     standard: z.number().int().min(DC_RANGE.min).max(DC_RANGE.max),
@@ -108,7 +106,6 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
   'cleanse.failureStrategy': 'passthrough',
 
   'difficulty.level': 1,
-  'difficulty.targetDC': 12,
   'difficulty.dcByLevel': { casual: 10, standard: 12, ironman: 15 },
 
   'd20.advantageRule': 'normal',
@@ -158,8 +155,7 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'cleanse.failureStrategy', label: '失败降级', type: 'enum', default: 'passthrough', options: ['passthrough', 'fallback'], desc: 'passthrough = 直推原输入（R2）' },
 
   { key: 'difficulty.level', label: '难度档位', type: 'number', default: 1, min: 0, max: 2, desc: '0 休闲 / 1 标准 / 2 铁人' },
-  { key: 'difficulty.targetDC', label: '目标 DC', type: 'number', default: 12, min: 1, max: 20, desc: '与档位联动的基准值' },
-  { key: 'difficulty.dcByLevel', label: '各档 DC', type: 'object', default: { casual: 10, standard: 12, ironman: 15 }, desc: '休闲 / 标准 / 铁人 各自 DC' },
+  { key: 'difficulty.dcByLevel', label: '各档 DC', type: 'object', default: { casual: 10, standard: 12, ironman: 15 }, desc: '休闲 / 标准 / 铁人 各自 DC（唯一 DC 来源）' },
 
   { key: 'd20.advantageRule', label: '优劣势默认', type: 'enum', default: 'normal', options: ['normal', 'advantage', 'disadvantage'], desc: '清洗判定可覆盖' },
   { key: 'd20.nat20', label: '自然 20 规则', type: 'enum', default: 'crit_success', options: ['crit_success', 'normal'], desc: '大成功 / 普通' },
@@ -185,13 +181,14 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
  * 语义解析辅助（读配置 → 具体值）
  * ------------------------------------------------------------------------ */
 
-/** 当前档位对应的 DC（difficulty.targetDC 优先于 dcByLevel，兼容旧 UI 单值）。 */
-export function resolveTargetDC(cfg: StorytellerConfig): number {
-  const level = cfg['difficulty.level'];
-  const byLevel = cfg['difficulty.dcByLevel'];
-  const levelDC = level === 0 ? byLevel.casual : level === 2 ? byLevel.ironman : byLevel.standard;
-  // targetDC 与档位默认不一致时以 targetDC 为准（旧 UI 只暴露单值）
-  return cfg['difficulty.targetDC'] !== 12 || levelDC === 12 ? cfg['difficulty.targetDC'] : levelDC;
+/** 难度档位 → dcByLevel 的键（单一映射，避免各处手写三元）。 */
+export function levelKey(level: number): 'casual' | 'standard' | 'ironman' {
+  return level === 0 ? 'casual' : level === 2 ? 'ironman' : 'standard';
+}
+
+/** 按档位取当前 DC（**唯一 DC 来源**）。 */
+export function targetDCFor(cfg: StorytellerConfig): number {
+  return cfg['difficulty.dcByLevel'][levelKey(cfg['difficulty.level'])];
 }
 
 /** 难度档位中文标签。 */

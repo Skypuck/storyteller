@@ -5,8 +5,9 @@ import {
   createMemoryConfigStore,
   DEFAULT_CONFIG,
   difficultyLabelOf,
-  resolveTargetDC,
+  levelKey,
   StorytellerConfigSchema,
+  targetDCFor,
 } from './settings';
 
 /** 配置层单测（docs/11 §13.4 验收点）：默认值 / 校验 / 枚举全 / get-set / 订阅 / 持久化 / DC 解析。 */
@@ -44,11 +45,10 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
     }
   });
 
-  it('docs/11 §13.1 的 18 项参数全部在列', () => {
+  it('docs/11 §13.1 的参数全部在列（targetDC 已删，DC 归一到 dcByLevel）', () => {
     const required = [
       'cleanse.timeoutMs',
       'difficulty.level',
-      'difficulty.targetDC',
       'difficulty.dcByLevel',
       'd20.advantageRule',
       'd20.nat20',
@@ -89,8 +89,13 @@ describe('StorytellerConfigSchema — 范围校验', () => {
     expect(StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'difficulty.level': 3 }).success).toBe(false);
   });
 
-  it('DC 越界被拒（1–20）', () => {
-    expect(StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'difficulty.targetDC': 21 }).success).toBe(false);
+  it('DC 越界被拒（dcByLevel 各档 1–20）', () => {
+    expect(
+      StorytellerConfigSchema.safeParse({
+        ...DEFAULT_CONFIG,
+        'difficulty.dcByLevel': { casual: 10, standard: 21, ironman: 15 },
+      }).success,
+    ).toBe(false);
   });
 
   it('非法枚举被拒（cleanse.model 现为自由文本，改用其它枚举项验证）', () => {
@@ -172,10 +177,23 @@ describe('可空语义（nullable 标记）', () => {
   });
 });
 
-describe('resolveTargetDC / difficultyLabelOf', () => {
-  it('按档位解析 DC', () => {
-    const cfg = { ...DEFAULT_CONFIG, 'difficulty.level': 0 as const, 'difficulty.targetDC': 10 };
-    expect(resolveTargetDC(cfg)).toBe(10);
+describe('targetDCFor / difficultyLabelOf / levelKey — DC 单一来源', () => {
+  it('按档位解析 DC（唯一真相源 = dcByLevel[level]）', () => {
+    const cfg = { ...DEFAULT_CONFIG, 'difficulty.level': 1 as const };
+    expect(targetDCFor(cfg)).toBe(DEFAULT_CONFIG['difficulty.dcByLevel'].standard);
+  });
+
+  it('**缺陷钉住**：改 dcByLevel.standard=15 → 标准档 targetDCFor = 15（不再有单值覆盖）', () => {
+    const port = createConfigPort();
+    const r = port.set({ 'difficulty.dcByLevel': { casual: 10, standard: 15, ironman: 15 } });
+    expect(r.ok).toBe(true);
+    expect(targetDCFor(port.all())).toBe(15);
+  });
+
+  it('levelKey 映射（0→casual / 1→standard / 2→ironman）', () => {
+    expect(levelKey(0)).toBe('casual');
+    expect(levelKey(1)).toBe('standard');
+    expect(levelKey(2)).toBe('ironman');
   });
 
   it('档位标签', () => {

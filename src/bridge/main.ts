@@ -23,7 +23,7 @@ import {
 import { TavernHelperLike, requireTavernHelper } from './tavern';
 import { CleanseError, runCleansingSession } from './cleanse-session';
 import { installPromptInterceptors, PromptInterceptHandle, type ConfigReader } from './interceptor';
-import { createConfigPort } from '../config/settings';
+import { createConfigPort, levelKey, targetDCFor } from '../config/settings';
 import { EVENTS } from './events';
 import { createEventSourceChannel } from './channel-eventsource';
 import { createOrchestrator } from './orchestrator';
@@ -142,10 +142,7 @@ export function startStorytellerBridge(
   // —— 配置层（S4.5）：唯一参数源；面板直接调 configPort.set() 即生效 ——
   // R4.3 持久化：localStorage，键名 storyteller.config（刷新后保持）
   const configPort = createConfigPort(
-    {
-      'difficulty.level': config.difficulty,
-      'difficulty.targetDC': config.targetDC,
-    },
+    undefined,
     createLocalStorageConfigStore(),
   );
   /** 注入给各部件的配置读取器（不是模块级默认值，保证运行时可改）。 */
@@ -153,7 +150,8 @@ export function startStorytellerBridge(
 
   const liveConfig: BridgeConfig = {
     difficulty: configPort.get('difficulty.level') as 0 | 1 | 2,
-    targetDC: configPort.get('difficulty.targetDC'),
+    // DC 单一来源：按当前档位从 dcByLevel 取（不再有单值 targetDC）
+    targetDC: targetDCFor(configPort.all()),
   };
   let cleanseStatus: CleanseStatus = { ok: null, chars: 0, rollLabel: '' };
   let lastCleansedInput: string | null = null;
@@ -242,17 +240,18 @@ export function startStorytellerBridge(
     );
   };
 
-  function handleDifficultyChange(difficulty: 0 | 1 | 2, targetDC: number): void {
-    // 难度/DC 也回写配置层（单一真相源；UI 改与配置改同一路径）
+  function handleDifficultyChange(difficulty: 0 | 1 | 2, targetDC?: number): void {
+    // 难度/DC 统一写 ConfigPort（单一真相源）；DC 写入对应档的 dcByLevel
     const dcMin = readConfig('dice.dcMin');
     const dcMax = readConfig('dice.dcMax');
-    // 未显式给 DC 时用该档位配置的默认 DC（difficulty.dcByLevel）
-    const byLevel = readConfig('difficulty.dcByLevel');
-    const levelDC = difficulty === 0 ? byLevel.casual : difficulty === 2 ? byLevel.ironman : byLevel.standard;
-    const dc = Number.isFinite(targetDC) ? Math.min(dcMax, Math.max(dcMin, Math.round(targetDC))) : levelDC;
-    configPort.set({ 'difficulty.level': difficulty, 'difficulty.targetDC': dc });
+    const byLevel = { ...readConfig('difficulty.dcByLevel') };
+    const sub = levelKey(difficulty);
+    if (typeof targetDC === 'number' && Number.isFinite(targetDC)) {
+      byLevel[sub] = Math.min(dcMax, Math.max(dcMin, Math.round(targetDC)));
+    }
+    configPort.set({ 'difficulty.level': difficulty, 'difficulty.dcByLevel': byLevel });
     syncLiveConfig();
-    settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]} / DC ${dc}（下次清洗生效）`;
+    settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]} / DC ${byLevel[sub]}（下次清洗生效）`;
     if (settingsVisible) renderSettings();
     renderOverlayNow(
       cleanseStatus.ok === null ? 'idle' : cleanseStatus.ok ? 'done' : 'error',
@@ -261,10 +260,10 @@ export function startStorytellerBridge(
     );
   }
 
-  /** 第5项：面板改配置后，旧浮窗/难度条目同步到同一数据源（双向）。 */
+  /** 第5项：面板改配置后，旧浮窗/难度条目同步到同一数据源（双向；DC 按档位派生）。 */
   const syncLiveConfig = (): void => {
     liveConfig.difficulty = configPort.get('difficulty.level') as 0 | 1 | 2;
-    liveConfig.targetDC = configPort.get('difficulty.targetDC');
+    liveConfig.targetDC = targetDCFor(configPort.all());
   };
   configPort.subscribe(() => {
     syncLiveConfig();

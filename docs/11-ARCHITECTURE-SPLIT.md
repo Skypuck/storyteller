@@ -491,7 +491,7 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 - 单测：`set()` 非法值被拒、合法值生效、`subscribe` 被触发；
 - 现有 R1/R2 仍绿。
 
-> **其余 13 项** 已在 S5 全部接入（现状 23/23）。
+> **其余 13 项** 已在 S5 全部接入（现状 23/23，S5 完成时；现为 25/25）。
 
 ---
 

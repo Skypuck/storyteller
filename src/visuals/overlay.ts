@@ -13,7 +13,7 @@ import { enableDrag } from './drag';
  * 浮层结构：
  *   - 顶部状态条（清洗中… 当前步骤 / 完成 / 出错）；
  *   - 条目列表（可插拔 VisualEntry[]，含难度设置条目）；
- *   - 难度设置条目：三档下拉 + DC 输入，变更触发 DifficultyChangeHandler。
+ *   - 难度设置条目：**仅档位下拉**（目标 DC 由清洗判定给出，浮层不提供 DC 输入），变更触发 DifficultyChangeHandler。
  * ============================================================================
  */
 
@@ -46,7 +46,7 @@ function statusBadge(state: OverlayState): string {
   }
 }
 
-/** 渲染难度设置条目（三档下拉 + DC 输入）。 */
+/** 渲染难度条目（**仅档位下拉**；DC 由清洗判定给出，见楼层面板）。 */
 function renderDifficultyEntry(state: OverlayState, onChange: DifficultyChangeHandler): string {
   const value = state.entries.find((e) => e.kind === 'difficulty')?.value as
     | { difficulty?: 0 | 1 | 2; difficultyLabel?: string }
@@ -168,7 +168,7 @@ export function renderOverlay(
   if (select) {
     select.addEventListener('change', () => {
       const d = Number(select.value) as 0 | 1 | 2;
-      onChange(d, NaN); // 只传档位；DC 不由此处设置（保持当前档 DC）
+      onChange(d, undefined); // 只传档位；DC 不由浮层设置（语义准确：undefined = 不修改）
     });
   }
 

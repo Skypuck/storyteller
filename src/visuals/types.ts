@@ -90,4 +90,4 @@ export type PanelRenderer = (state: PanelState) => void;
 export type OverlayRenderer = (state: OverlayState) => void;
 
 /** 浮层难度设置变更回调（桥接层处理，更新下次清洗的难度/DC）。 */
-export type DifficultyChangeHandler = (difficulty: 0 | 1 | 2, targetDC: number) => void;
+export type DifficultyChangeHandler = (difficulty: 0 | 1 | 2, targetDC?: number) => void;

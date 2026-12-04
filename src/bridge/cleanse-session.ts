@@ -5,6 +5,7 @@ import {
 } from '../pipeline/types';
 import { DiceRequest, DifficultyLevel } from '../kernel/types';
 import { rollD20 } from '../plugins/d20-adjudicator/d20';
+import type { D20Rules } from '../plugins/d20-adjudicator/d20';
 import {
   CLEANSE_SYSTEM_PROMPT,
   buildCleanseUserPrompt,
@@ -57,8 +58,10 @@ export interface CleanseSessionOptions {
   targetDC: number;
   /** 可选轻量模型（owner 拍板 ①：默认当前主连接，可换轻量模型）。 */
   customApi?: Record<string, unknown>;
-  /** 超时毫秒数（默认 CLEANSE_TIMEOUT_MS）。 */
+  /** 超时毫秒数（由调用方从配置 `cleanse.timeoutMs` 传入；不传则用配置默认常量）。 */
   timeoutMs?: number;
+  /** 裁决规则（由调用方从配置 `d20.*` 传入；不传则用 DEFAULT_D20_RULES）。 */
+  d20Rules?: D20Rules;
 }
 
 /** 清洗会话产出：判定 + 请求 + 掷骰结果 + 写回文本。 */
@@ -206,7 +209,7 @@ export async function runCleansingSession(
     forcedOutcome: judgment.forcedOutcome,
     expressionType: judgment.expressionType,
   };
-  const diceResult = rollD20(request);
+  const diceResult = rollD20(request, undefined, options.d20Rules);
 
   const writeBackText = composeCleansedUserInput({
     cleansedText: judgment.cleansedText,

@@ -173,6 +173,25 @@ describe('runCleansingSession — 失败必须抛错（调用方放行原输入�
     ).rejects.toMatchObject({ name: 'CleanseError', generateRawSource: 'missing' });
   });
 
+  it('注入 d20Rules 生效：nat20=normal 时确定性表达不再判 nat20', async () => {
+    const json = JSON.stringify({
+      actionDescription: '拿起杯子',
+      expressionType: 'deterministic',
+      targetDC: 5,
+      advantageState: 'normal',
+      forcedOutcome: 'none',
+      cleansedText: '我拿起杯子',
+    });
+    const th = thWithGenerateRaw(json);
+    const outcome = await runCleansingSession(th, '拿杯子', {
+      difficulty: 1,
+      targetDC: 12,
+      d20Rules: { nat20: 'normal', nat1: 'crit_fail', leisureImmuneNat1: true, advantageRule: 'normal' },
+    });
+    expect(outcome.diceResult.finalRoll).toBe(20);
+    expect(outcome.diceResult.critType).toBe('none'); // 规则从 options 注入 → 不判大成功
+  });
+
   it('超时：注入不同 cleanseTimeoutMs 值时窗口随之变化（不必真等）', async () => {
     // 极短超时：generateRaw 永不 resolve → 应在 ~30ms 内抛超时错
     const never = (): Promise<string> => new Promise(() => undefined);

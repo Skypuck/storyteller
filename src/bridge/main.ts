@@ -220,6 +220,7 @@ export function startStorytellerBridge(
       openSettings,
       cleanseStatus,
       selfCheck,
+      readConfig('selfCheck.previewChars'),
     );
   };
 
@@ -266,6 +267,15 @@ export function startStorytellerBridge(
       const outcome = await runCleansingSession(th, rawInput, {
         difficulty: liveConfig.difficulty,
         targetDC: liveConfig.targetDC,
+        // 运行时从配置读（否则 CLEANSE_TIMEOUT_MS 是模块加载时固化的常量，改配置不生效）
+        timeoutMs: readConfig('cleanse.timeoutMs'),
+        // 裁决规则也从配置读（否则 d20.* 改了不生效）
+        d20Rules: {
+          nat20: readConfig('d20.nat20'),
+          nat1: readConfig('d20.nat1'),
+          leisureImmuneNat1: readConfig('d20.leisureImmuneNat1'),
+          advantageRule: readConfig('d20.advantageRule'),
+        },
       });
       lastCleansedInput = outcome.writeBackText;
       setStateMachine('已改写');

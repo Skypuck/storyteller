@@ -359,14 +359,19 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 ### 13.1 参数表（**已对齐 `src/config/settings.ts` 实际实现**，2026-12-05 复核）
 
 > **统一口径（Linger 定义）**：「用户可调项」= `SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 **1 项**（3 个子值归一个 UI 分组）。
-> **总项数：23 项**（`SETTINGS_FIELD_META` 实测 23 条；`StorytellerConfigSchema` 也 23 个字段，一一对应）。**注**：原第 24 项 `difficulty.targetDC`（单值 DC）已在 `8a844bd` 作为 DC 双源缺陷收敛移除（单一来源 = `difficulty.dcByLevel[level]`，见 `targetDCFor()`）。
-> **面板可见 18 项**：23 项中有 **5 项**标 `hidden: true`（面板不展示、配置能力保留、schema 不变）：
-> - 4 项内部实现参数：`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax`
-> - **1 项 owner 2026-12-05 拍板移除面板：`difficulty.dcByLevel`**（因 targetDC 实际由清洗判定给出，配置 DC 不参与掷骰——面板上改它无效果，故移除；配置保留以备将来改「偏移量模式」）
+> **总项数：25 项**（`SETTINGS_FIELD_META` 实测 25 条；`StorytellerConfigSchema` 也 25 个字段，一一对应）。**注**：原第 24 项 `difficulty.targetDC`（单值 DC）已在 `8a844bd` 作为 DC 双源缺陷收敛移除（单一来源 = `difficulty.dcByLevel[level]`，见 `targetDCFor()`）；M2 上下文记忆新增 `context.keepRounds` + `context.hideFarFloors` 2 项。
+> **面板可见 18 项**：23 项中有 **5 项**标 `hidden: true`（面板不展示、配置能力保留、schema 不变），**实测名单**（`settings.ts:165` + `:181-184`）：
+> - `difficulty.dcByLevel`（L165，owner 2026-12-05 拍板从面板移除：targetDC 由清洗判定给出，配置不参与掷骰；配置保留以备将来改「偏移量模式」）
+> - `writeBack.prefixLen`（L181）
+> - `idempotency.cacheMax`（L182）
+> - `probe.previewChars`（L183）
+> - `selfCheck.previewChars`（L184）
 >
-> 即：**配置共 23 项，面板显示 18 项**——两个数字以本节为准。
-> **接入状态实测（2026-12-05 `8a844bd` 后）：已接入 23/23，全部生效。**
-> **接入状态实测（2026-12-05 `8a844bd` 后）：已接入 23/23，全部生效。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：全部 23 项均已在 `main.ts` / `orchestrator.ts` / `interceptor.ts` / `settings-window.ts` / `overlay.ts` / `cleanse-session.ts` 中被实际读取，**无未接入项**。
+> 即：**配置共 25 项，面板显示 20 项**——两个数字以本节为准，且已由 `settings.spec.ts:59` 的断言 `total - hidden === 20` 机械防护。
+>
+> **📐 口径声明（权威裁决依据）**：面板可见项数 = `CONFIG_META.length` − `hidden` 项数，由 `settings.spec` 断言守护（当前 25 − 5 = 20）。**若本文档数字与测试断言不一致，以测试为准并立即修正本文档。**（本项目项数已反复变过 18→14→24→23→19→18→20，人工同步极易腐化，故以此条为准。）
+> **接入状态实测（2026-12-05 `b589e1e` 后）：已接入 25/25，全部生效。**
+> **接入状态实测（2026-12-05 `b589e1e` 后）：已接入 25/25，全部生效。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：全部 25 项均已在 `main.ts` / `orchestrator.ts` / `interceptor.ts` / `settings-window.ts` / `overlay.ts` / `cleanse-session.ts` 中被实际读取，**无未接入项**。
 > ⚠️ `d20.advantageRule` **已传入 d20 但未参与判定逻辑**（`rollD20` 里只用了 nat20/nat1/leisureImmuneNat1，advantageRule 仅在 `D20Rules` 类型/默认值里）→ 语义待 S5 落实（见下方裁定）。
 
 #### A. 已接入调用点（23 项，全部生效）
@@ -387,6 +392,8 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 | `d20.leisureImmuneNat1` | true | boolean | 同上 |
 | `writeBack.enabled` | true | boolean | orchestrator.ts / settings-window.ts |
 | `intercept.scope` | all | enum | orchestrator.ts |
+| `context.keepRounds` | 5 | 1–30 | interceptor.ts（MESSAGE_SENT 同步隐藏，默认关时跳过） |
+| `context.hideFarFloors` | false | boolean | interceptor.ts（同上；开关） |
 | `selfCheck.show` | true | boolean | main.ts / overlay.ts / settings-window.ts |
 | `selfCheck.lineLimit` | 6 | 3–20 | main.ts / overlay.ts / settings-window.ts |
 | `selfCheck.showProbe` | false | boolean | main.ts / overlay.ts / settings-window.ts |
@@ -397,11 +404,11 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 | `dice.dcMin` | 1 | 1–20 | main.ts |
 | `dice.dcMax` | 20 | 1–20 | main.ts |
 
-**合计 23 项，全部已接入；无未接入项。**
+**合计 25 项，全部已接入；无未接入项。**
 
 #### B. 尚未接入（0 项）
 
-无。所有 23 项参数均已接入业务代码（`8a844bd` 后实测 23/23）。
+无。所有 25 项参数均已接入业务代码（`b589e1e` 后实测 25/25）。
 
 #### ⚠️ DC 单一来源（`8a844bd` 收敛）
 
@@ -496,7 +503,10 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 
 ### 14.1 第一版项清单（7 组，其余留配置层后续补）
 
-> **数字口径**：配置层共 **23 项**（含内部参数），设置面板**展示 18 项**（5 项 `hidden: true`：`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax` / **`difficulty.dcByLevel`**）。下列 7 组中，**第 4 组「各档 DC」已按 owner 拍板从面板移除**（见 §14.1 表注）。
+> **数字口径**：配置层共 **23 项**，设置面板**展示 18 项**。5 项 `hidden: true`（实测：`difficulty.dcByLevel` + `writeBack.prefixLen` / `idempotency.cacheMax` / `probe.previewChars` / `selfCheck.previewChars`）。下列 7 组中，**第 4 组「各档 DC」已按 owner 拍板从面板移除**（见 §14.1 表注）。
+> 自防漂移：`settings.spec.ts:59` 已断言 `total - hidden === 18`，改漏了会直接测试失败。
+>
+> **📐 口径声明（权威裁决依据）**：面板可见项数 = `CONFIG_META.length` − `hidden` 项数，由 `settings.spec` 断言守护（当前 23 − 5 = 18）。**若本文档数字与测试断言不一致，以测试为准并立即修正本文档。**
 
 | # | 中文标签 | 键名 | 控件 | 范围/默认 | 说明文案（直接给 UI 用） |
 |---|---|---|---|---|---|

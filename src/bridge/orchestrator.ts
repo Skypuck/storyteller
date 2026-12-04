@@ -26,12 +26,18 @@ export interface OrchestratorDeps {
   /** P2 清洗（返回原始文本）。 */
   cleanse: (rawInput: string) => Promise<CleanseRawResult>;
   /** P3 解析 + P4 掷骰 + P5 组装写回文本（合成一步，避免编排器知道数据结构细节）。 */
-  adjudicate: (rawText: string) => { writeBackText: string; rollLabel: string; judgment: unknown; diceResult: unknown };
+  adjudicate: (rawText: string) => {
+    writeBackText: string;
+    cleansedText: string;
+    rollLabel: string;
+    judgment: unknown;
+    diceResult: unknown;
+  };
   /** P5 写回（纯函数）。 */
   writeBack: (chat: unknown[], rawInput: string, text: string) => WriteBackResult;
   /** 配置读取。 */
   config: <K extends string>(key: K) => unknown;
-  /** UI 广播（旁路，异常不影响主链）。 */
+  /** UI 广播（旁路，异常不影响主链）。phase=done/failed 时带 entry（P6 据此挂楼层内嵌层，R3）。 */
   onState?: (state: Partial<StorytellerState>) => void;
   log?: (msg: string) => void;
 }
@@ -144,6 +150,17 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           writeBack: last.writeBack,
           generateRawSource: cleansed.generateRawSource,
           failReason: null,
+          // R3：带完整条目，P6 据此挂楼层内嵌层（每条用户输入各一份）
+          entry: {
+            messageId: cap.messageId,
+            rawInput: cap.text,
+            cleansedText: adj.cleansedText,
+            judgment: adj.judgment,
+            diceResult: adj.diceResult,
+            writeBackText: adj.writeBackText,
+            cleansed: true,
+            diag: `命中事件: ${payload.eventName ?? 'chat_completion_prompt_ready'}`,
+          },
         });
       } catch (err) {
         // 不变式 3：任何异常都直通原输入、正常 return（绝不 reject → 不卡人，R2）
@@ -153,7 +170,22 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         const writeBackNote =
           strategy === 'fallback' ? '失败，已兜底裁决' : '失败，已直通原输入';
         last = last ?? { readInput: '', readSource: '', writeBack: writeBackNote };
-        emit({ phase: 'failed', failReason: reason, writeBack: writeBackNote });
+        emit({
+          phase: 'failed',
+          failReason: reason,
+          writeBack: writeBackNote,
+          // R3：失败也带条目（楼层内嵌层展示失败原因 + 原话）
+          entry: {
+            messageId: null,
+            rawInput: last.readInput,
+            cleansedText: last.readInput,
+            judgment: null,
+            diceResult: null,
+            writeBackText: last.readInput,
+            cleansed: false,
+            diag: `失败: ${reason}`,
+          },
+        });
         deps.log?.(`[Storyteller] 清洗失败（${String(strategy)}），放行：${reason}`);
       } finally {
         inFlight = false;

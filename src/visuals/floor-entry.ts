@@ -39,9 +39,10 @@ function esc(s: string): string {
   }[c] as string));
 }
 
-/** 生成楼层式条目的 HTML（外观贴近酒馆消息块）。 */
+/** 生成楼层式条目的 HTML（外观贴近酒馆消息块；默认折叠）。 */
 export function renderFloorEntryHtml(data: FloorEntryData): string {
-  const id = `st-floor-${data.messageId ?? 'body'}-${Math.random().toString(36).slice(2, 8)}`;
+  // 固定容器 id（docs/12 §3.3：幂等关键，防重复插入）；body 兜底用固定 id
+  const id = `st-floor-${data.messageId ?? 'body'}`;
   const statusDot = data.cleansed ? '#7bd88f' : '#ff7b72';
   const statusText = data.cleansed
     ? `已清洗并交给主模型 · ${data.writeBackText.length} 字`
@@ -64,36 +65,30 @@ export function renderFloorEntryHtml(data: FloorEntryData): string {
     : '<div style="color:#ff7b72">判定解析失败（已放行原输入）</div>';
 
   return `
-  <div style="
+  <details id="${id}" class="st-inline-panel" style="
     margin:6px 0;border:1px solid #3a4152;border-left:3px solid ${statusDot};
     border-radius:8px;background:#1f2430;color:#e6e6e6;
     font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:13px;overflow:hidden;">
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid #2c3242">
+    <summary style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;cursor:pointer;list-style:none;user-select:none">
       <span style="font-weight:700">Storyteller 清洗</span>
       <span style="display:flex;align-items:center;gap:6px">
         <span style="width:8px;height:8px;border-radius:50%;background:${statusDot};display:inline-block"></span>
         <span style="color:#cfd6e6;font-size:12px">${esc(statusText)}</span>
+        <span style="color:#5f6779;font-size:11px">▾ 点击展开</span>
       </span>
-    </div>
-    <div style="padding:8px 10px">
+    </summary>
+    <div style="padding:8px 10px;border-top:1px solid #2c3242">
       <div style="color:#8a93a8;font-size:12px;margin-bottom:2px">原话</div>
       <div style="white-space:pre-wrap;color:#e6e6e6">${esc(data.rawInput)}</div>
+      <div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">润色后的提示词（已写回主模型）</div>
+      <div style="white-space:pre-wrap;color:#9ecbff;font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#141821;border-radius:4px;padding:6px">${esc(data.writeBackText)}</div>
+      <div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">判定字段</div>
+      <div style="font-size:12px;color:#cfd6e6">${judgmentRows}</div>
+      <div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">掷骰结果</div>
+      <div style="font-size:12px;color:${data.diceResult?.success ? '#7bd88f' : '#ff7b72'}">${esc(roll)}</div>
+      <div style="color:#5f6779;font-size:11px;margin-top:8px;white-space:pre-wrap">诊断：${esc(data.diag)}</div>
     </div>
-    <div style="padding:0 10px 8px">
-      <button data-st-floor-toggle="${id}" style="
-        background:#141821;color:#9ecbff;border:1px solid #3a4152;border-radius:4px;
-        padding:3px 8px;cursor:pointer;font-size:12px">▸ 查看润色后的提示词与判定</button>
-      <div data-st-floor-body="${id}" style="display:none;margin-top:8px">
-        <div style="color:#8a93a8;font-size:12px;margin-bottom:2px">润色后的提示词（已写回主模型）</div>
-        <div style="white-space:pre-wrap;color:#9ecbff;font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#141821;border-radius:4px;padding:6px">${esc(data.writeBackText)}</div>
-        <div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">判定字段</div>
-        <div style="font-size:12px;color:#cfd6e6">${judgmentRows}</div>
-        <div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">掷骰结果</div>
-        <div style="font-size:12px;color:${data.diceResult?.success ? '#7bd88f' : '#ff7b72'}">${esc(roll)}</div>
-        <div style="color:#5f6779;font-size:11px;margin-top:8px;white-space:pre-wrap">诊断：${esc(data.diag)}</div>
-      </div>
-    </div>
-  </div>`;
+  </details>`;
 }
 
 /** 绑定下拉展开。 */
@@ -111,8 +106,10 @@ function bindToggle(root: HTMLElement): void {
 }
 
 /**
- * 把楼层式条目插入聊天流。
- * @param th 酒馆助手（用于 retrieveDisplayedMessage）
+ * 把楼层式条目插入聊天流（幂等：固定 id st-floor-<messageId>，已存在则更新，不重复插入）。
+ * docs/12 §3.3：定位 `#chat > .mes[mesid="<id>"]`，面板放 `.mes_text` 之后；
+ * 楼层未渲染则返回 '等楼层'（由 reconcile 生命周期重试）。
+ * @param th 酒馆助手（用于 retrieveDisplayedMessage 兜底）
  * @param data 条目数据
  * @returns 实际挂载位置描述（供诊断）
  */
@@ -127,34 +124,62 @@ export function mountFloorEntry(
   } catch {
     return '无 DOM';
   }
+  const id = `st-floor-${data.messageId ?? 'body'}`;
+  const html = renderFloorEntryHtml(data);
 
-  const holder = ensureContainer(containerId);
-  if (!holder) return '无容器';
-  holder.innerHTML = renderFloorEntryHtml(data);
-  holder.style.display = '';
-  bindToggle(holder);
-
-  // ① 楼层 DOM（真正「像一条楼层」）
+  // ① 精确定位对应楼层（docs/12 §3.4：主路径）
   if (data.messageId !== null) {
     try {
-      const floor = th.retrieveDisplayedMessage(data.messageId);
-      if (floor && typeof floor.append === 'function') {
-        floor.append(holder as never);
+      const host = doc.querySelector<HTMLElement>(`#chat > .mes[mesid="${data.messageId}"]`);
+      if (host) {
+        const anchor =
+          host.querySelector<HTMLElement>('.mes_text') ??
+          host.querySelector<HTMLElement>('.mes_block') ??
+          host;
+        let panel = host.querySelector<HTMLElement>(`#${id}`);
+        if (!panel) {
+          panel = doc.createElement('details');
+          panel.id = id;
+          panel.className = 'st-inline-panel';
+          // 放 .mes_text 之后（比放里面安全，不被正则/Markdown 重渲染冲掉）
+          anchor.insertAdjacentElement('afterend', panel as Element);
+        }
+        panel.innerHTML = html; // 幂等：已有则更新内容，不新增
         return `已挂楼层 #${data.messageId}`;
       }
+      // 楼层未渲染 → 由 reconcile 生命周期重试
+      return `等楼层 #${data.messageId}`;
     } catch {
       /* 继续降级 */
     }
   }
 
-  // ② 聊天容器末尾（仍看起来像一条消息）
+  // ② 聊天容器末尾（兜底，仍像一条消息）
+  const holder = doc.createElement('div');
+  holder.innerHTML = html;
+  const first = holder.firstElementChild as HTMLElement | null;
   const chat = doc.getElementById('chat');
-  if (chat) {
-    chat.appendChild(holder);
+  if (chat && first) {
+    // 幂等：已有同 id 面板则更新
+    const existing = chat.querySelector<HTMLElement>(`#${id}`);
+    if (existing) {
+      existing.innerHTML = html;
+      return '已更新聊天区末尾面板';
+    }
+    chat.appendChild(first);
     return '已挂聊天区末尾';
   }
 
   // ③ 兜底 body
-  doc.body.appendChild(holder);
-  return '降级 body';
+  const body = doc.body;
+  if (body) {
+    const existing = body.querySelector<HTMLElement>(`#${id}`);
+    if (existing) {
+      existing.innerHTML = html;
+      return '已更新 body 面板';
+    }
+    body.appendChild(first ?? doc.createElement('div'));
+    return '降级 body';
+  }
+  return '无挂载点';
 }

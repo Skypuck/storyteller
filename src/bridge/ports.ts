@@ -32,6 +32,8 @@ export interface MessageSentAnchorPayload {
 export interface PromptReadyPayload {
   chat: SendingMessage[];
   dryRun: boolean;
+  /** 命中的事件名（诊断用）。 */
+  eventName?: string;
 }
 
 /** 单条发送消息（prompt 数组 {role,content}；chat 数组 {is_user,mes}）。 */
@@ -113,6 +115,17 @@ export interface StorytellerState {
   eventSource: string;
   events: Array<{ event: string; count: number }>;
   lastPayload: string;
+  /** R3：本次完整条目（phase=done/failed 时带；供 P6 楼层内嵌层挂载）。 */
+  entry?: {
+    messageId: number | null;
+    rawInput: string;
+    cleansedText: string;
+    judgment: unknown;
+    diceResult: unknown;
+    writeBackText: string;
+    cleansed: boolean;
+    diag: string;
+  };
 }
 
 /** P6 UI 端口（旁路只读，不参与决策）。 */

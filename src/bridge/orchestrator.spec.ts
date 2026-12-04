@@ -8,7 +8,13 @@ function makeDeps(over: Partial<OrchestratorDeps> = {}): OrchestratorDeps {
   return {
     capture: () => ({ text: '我尝试撬门', source: 'anchor', messageId: 7 }),
     cleanse: async () => ({ rawText: '{"ok":1}', generateRawSource: 'tavernHelper' }),
-    adjudicate: () => ({ writeBackText: '清洗后文本', rollLabel: '掷 12/DC 12 · 成功', judgment: {}, diceResult: {} }),
+    adjudicate: () => ({
+      writeBackText: '清洗后文本',
+      cleansedText: '撬开木门',
+      rollLabel: '掷 12/DC 12 · 成功',
+      judgment: {},
+      diceResult: {},
+    }),
     writeBack: () => ({ written: true, hitIndex: 2 }),
     config: (k: string) => (k === 'idempotency.cacheMax' ? 20 : undefined),
     log: () => undefined,
@@ -98,6 +104,54 @@ describe('R1 — 连发不串', () => {
     release!();
     await p1;
     expect(orch.isBusy()).toBe(false);
+  });
+});
+
+describe('R3.6 — 回归防护：orchestrator 存在时楼层条目仍被挂载', () => {
+  it('phase=done 时 onState 必须带完整 entry（P6 据此挂楼层内嵌层）', async () => {
+    const states: Array<Partial<StorytellerState>> = [];
+    const orch = createOrchestrator(makeDeps({ onState: (s) => states.push(s) }));
+    await orch.handlePromptReady(payload() as never);
+    const done = states.find((s) => s.phase === 'done');
+    expect(done).toBeDefined();
+    expect(done?.entry).toBeDefined();
+    // 完整字段（R3.2 内容完整）
+    expect(done?.entry?.rawInput).toBe('我尝试撬门');
+    expect(done?.entry?.cleansedText).toBeTruthy();
+    expect(done?.entry?.judgment).toBeDefined();
+    expect(done?.entry?.diceResult).toBeDefined();
+    expect(done?.entry?.writeBackText).toBeTruthy();
+    expect(done?.entry?.cleansed).toBe(true);
+    expect(done?.entry?.diag).toBeTruthy();
+  });
+
+  it('phase=failed 时也带 entry（失败也挂面板，展示原因）', async () => {
+    const states: Array<Partial<StorytellerState>> = [];
+    const orch = createOrchestrator(
+      makeDeps({
+        cleanse: async () => {
+          throw new Error('炸了');
+        },
+        onState: (s) => states.push(s),
+      }),
+    );
+    await orch.handlePromptReady(payload() as never);
+    const failed = states.find((s) => s.phase === 'failed');
+    expect(failed?.entry).toBeDefined();
+    expect(failed?.entry?.cleansed).toBe(false);
+    expect(failed?.entry?.diag).toContain('失败');
+  });
+
+  it('entry 带 messageId（每条用户输入按 id 独立存放 → Map 不覆盖）', async () => {
+    const states: Array<Partial<StorytellerState>> = [];
+    const orch = createOrchestrator(
+      makeDeps({
+        capture: () => ({ text: '第一句', source: 'anchor', messageId: 5 }),
+        onState: (s) => states.push(s),
+      }),
+    );
+    await orch.handlePromptReady(payload() as never);
+    expect(states.find((s) => s.phase === 'done')?.entry?.messageId).toBe(5);
   });
 });
 

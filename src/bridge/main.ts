@@ -9,8 +9,10 @@ import { renderOverlay } from '../visuals/overlay';
 import {
   SETTINGS_WINDOW_CONTAINER_ID,
   renderSettingsWindow,
+  createLocalStorageConfigStore,
 } from '../visuals/settings-window';
 import { mountFloorEntry, FloorEntryData } from '../visuals/floor-entry';
+import { getHostDocument } from './dom-host';
 import { OverlayState, SelfCheckState } from '../visuals/types';
 import {
   BridgeConfig,
@@ -137,11 +139,15 @@ export function startStorytellerBridge(
 
   void createEngine(config);
 
-  // —— 配置层（S4.5）：唯一参数源；UI 以后直接调 configPort.set() 即生效 ——
-  const configPort = createConfigPort({
-    'difficulty.level': config.difficulty,
-    'difficulty.targetDC': config.targetDC,
-  });
+  // —— 配置层（S4.5）：唯一参数源；面板直接调 configPort.set() 即生效 ——
+  // R4.3 持久化：localStorage，键名 storyteller.config（刷新后保持）
+  const configPort = createConfigPort(
+    {
+      'difficulty.level': config.difficulty,
+      'difficulty.targetDC': config.targetDC,
+    },
+    createLocalStorageConfigStore(),
+  );
   /** 注入给各部件的配置读取器（不是模块级默认值，保证运行时可改）。 */
   const readConfig: ConfigReader = (key) => configPort.get(key);
 
@@ -151,9 +157,12 @@ export function startStorytellerBridge(
   };
   let cleanseStatus: CleanseStatus = { ok: null, chars: 0, rollLabel: '' };
   let lastCleansedInput: string | null = null;
+  /** R3：兼容遗留（仅 cleanseHandler 兼容路径用；主链走 floorEntries Map）。 */
   let lastEntry: FloorEntryData | null = null;
   /** S5：cleanse 步暂存的完整结果（adjudicate 步取用；行为等价重构）。 */
   let pendingOutcome: Awaited<ReturnType<typeof runCleansingSession>> | null = null;
+  /** R3：每条用户消息的条目数据（messageId → data）。连发不覆盖、重渲染可找回。 */
+  const floorEntries = new Map<number | 'body', FloorEntryData>();
   /** 配置 `cleanse.model` = light/custom 时使用的自定义 api（未配置则为 undefined → 退回主连接）。 */
   let cleanseCustomApi: Record<string, unknown> | undefined;
 
@@ -164,10 +173,9 @@ export function startStorytellerBridge(
     renderSettingsWindow(
       {
         visible: settingsVisible,
-        settings: { difficulty: liveConfig.difficulty, targetDC: liveConfig.targetDC },
         statusLine: settingsStatus,
       },
-      handleDifficultyChange,
+      configPort,
       () => {
         settingsVisible = false;
         renderSettings();
@@ -275,6 +283,11 @@ export function startStorytellerBridge(
   let intercept: PromptInterceptHandle | null = null;
 
   /** 清洗处理器：独立会话 → 判定 → 掷骰 → 写回文本。失败放行原输入。 */
+  /**
+   * 【兼容路径】仅当 Orchestrator 缺失时使用（S5 后 interceptor 有 orchestrator 就优先走它）。
+   * 主链已在 orchestrator.ts；本函数不再参与实际运行，保留仅供未注入 orchestrator 的旧路径/测试。
+   * 注意：它里面的 mountFloorEntry / lastEntry 均为兼容遗留，**新逻辑请改 orchestrator.onState**。
+   */
   const cleanseHandler = async (rawInput: string, sourceEvent: string) => {
     cleanseStatus = { ok: null, chars: 0, rollLabel: '' };
     renderOverlayNow('cleansing', '独立会话清洗中…', '独立会话清洗中…');
@@ -397,6 +410,7 @@ export function startStorytellerBridge(
       };
       return {
         writeBackText: o.writeBackText,
+        cleansedText: o.judgment.cleansedText,
         rollLabel: cleanseStatus.rollLabel,
         judgment: o.judgment,
         diceResult: o.diceResult,
@@ -413,6 +427,33 @@ export function startStorytellerBridge(
       }
       if (state.writeBack !== undefined) selfCheck = { ...selfCheck, lastWriteBack: state.writeBack };
       if (state.generateRawSource) selfCheck = { ...selfCheck, generateRawSource: state.generateRawSource };
+      // R3 回归修复：phase=done/failed 时挂楼层内嵌层（每条用户输入各一份）
+      if (state.entry) {
+        const e = state.entry;
+        const key: number | 'body' = e.messageId ?? 'body';
+        const data: FloorEntryData = {
+          messageId: e.messageId,
+          rawInput: e.rawInput,
+          cleansedText: e.cleansedText,
+          judgment: e.judgment as FloorEntryData['judgment'],
+          diceResult: e.diceResult as FloorEntryData['diceResult'],
+          writeBackText: e.writeBackText,
+          cleansed: e.cleansed,
+          diag: e.diag,
+        };
+        floorEntries.set(key, data);
+        mountFloorEntry(th, data);
+        // 楼层可能还没渲染（流式中）→ 350ms / 1500ms 双延时重试（docs/12 §2.2）
+        for (const ms of [350, 1500]) {
+          setTimeout(() => {
+            try {
+              mountFloorEntry(th, data);
+            } catch {
+              /* ignore */
+            }
+          }, ms);
+        }
+      }
       if (state.phase === 'cleansing') {
         setStateMachine('已触发，待清洗');
         renderOverlayNow('cleansing', '独立会话清洗中…', '独立会话清洗中…');
@@ -483,14 +524,51 @@ export function startStorytellerBridge(
   // 楼层事件：楼层渲染后把最近一次条目改挂到该楼层（更像一条楼层）。走同一通道 B。
   const floorAttachOk = channel.on(EVENTS.USER_MESSAGE_RENDERED, (...args) => {
     const id = typeof args[0] === 'number' ? (args[0] as number) : null;
-    if (id === null || !lastEntry) return;
+    if (id === null) return;
+    // R3：从 Map 按 messageId 找对应条目（不再依赖单个 lastEntry）
+    const data = floorEntries.get(id) ?? floorEntries.get('body');
+    if (!data) return;
     try {
-      mountFloorEntry(th, { ...lastEntry, messageId: id });
+      mountFloorEntry(th, { ...data, messageId: id });
     } catch (err) {
       console.debug('[Storyteller] 楼层面板改挂失败:', String(err));
     }
   });
   if (!floorAttachOk) console.warn('[Storyteller] 楼层事件 user_message_rendered 注册失败');
+
+  // R3 兜底（docs/12 §2.2）：MutationObserver 监听 #chat，覆盖滚动加载历史/
+  // 流式重渲染等「事件没触发但 DOM 变了」的情况；450ms 防抖。
+  try {
+    const hostDoc = getHostDocument();
+    const chatEl = hostDoc.getElementById('chat');
+    if (chatEl && typeof MutationObserver !== 'undefined') {
+      let reTimer: ReturnType<typeof setTimeout> | null = null;
+      const reconcile = (): void => {
+        for (const [key, data] of floorEntries) {
+          if (key === 'body') continue;
+          try {
+            mountFloorEntry(th, data);
+          } catch {
+            /* ignore */
+          }
+        }
+      };
+      const obs = new MutationObserver(() => {
+        if (reTimer) clearTimeout(reTimer);
+        reTimer = setTimeout(reconcile, 450);
+      });
+      obs.observe(chatEl, { childList: true, subtree: true });
+      window.addEventListener('pagehide', () => {
+        try {
+          obs.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }, { once: true });
+    }
+  } catch (err) {
+    console.debug('[Storyteller] MutationObserver 兜底未启用:', String(err));
+  }
 
   window.addEventListener('pagehide', () => {
     intercept?.uninstall();

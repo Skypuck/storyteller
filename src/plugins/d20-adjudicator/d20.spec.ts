@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DiceRequest, DiceResultSchema } from '../../kernel/types';
-import { rollD20, sequenceRng } from './d20';
+import { DEFAULT_D20_RULES, rollD20, sequenceRng } from './d20';
 
 /**
  * D20 掷骰器单元测试 — 覆盖休闲/标准/铁人三档边界用例
@@ -168,5 +168,50 @@ describe('rollD20 — delta 0-20 量级封顶', () => {
   it('roll=1, DC=20 → delta=19', () => {
     const result = rollD20(request({ targetDC: 20 }), sequenceRng([1]));
     expect(result.delta).toBe(19);
+  });
+});
+
+describe('rollD20 — 规则参数化（阈值与开关来自配置）', () => {
+  it('默认规则与历史行为等价（DEFAULT_D20_RULES）', () => {
+    const r = rollD20(request({ targetDC: 10 }), sequenceRng([20]));
+    expect(r.critType).toBe('nat20');
+    expect(DEFAULT_D20_RULES.nat20).toBe('crit_success');
+  });
+
+  it('nat20 关闭时掷 20 不视为大成功', () => {
+    const r = rollD20(request({ targetDC: 10 }), sequenceRng([20]), { ...DEFAULT_D20_RULES, nat20: 'normal' });
+    expect(r.finalRoll).toBe(20);
+    expect(r.critType).toBe('none');
+  });
+
+  it('nat1 关闭时掷 1 不视为大失败', () => {
+    const r = rollD20(request({ targetDC: 10 }), sequenceRng([1]), { ...DEFAULT_D20_RULES, nat1: 'normal' });
+    expect(r.finalRoll).toBe(1);
+    expect(r.critType).toBe('none');
+  });
+
+  it('休闲档 leisureImmuneNat1=false 时掷 1 可判大失败', () => {
+    const req: DiceRequest = {
+      difficulty: 0,
+      targetDC: 15,
+      advantageState: 'normal',
+      forcedOutcome: 'none',
+      expressionType: 'uncertain',
+    };
+    const r = rollD20(req, sequenceRng([1, 1]), { ...DEFAULT_D20_RULES, leisureImmuneNat1: false });
+    expect(r.finalRoll).toBe(1);
+    expect(r.critType).toBe('nat1');
+  });
+
+  it('休闲档 leisureImmuneNat1=true（默认）时掷 1 免疫大失败', () => {
+    const req: DiceRequest = {
+      difficulty: 0,
+      targetDC: 15,
+      advantageState: 'normal',
+      forcedOutcome: 'none',
+      expressionType: 'uncertain',
+    };
+    const r = rollD20(req, sequenceRng([1, 1]), DEFAULT_D20_RULES);
+    expect(r.critType).toBe('none');
   });
 });

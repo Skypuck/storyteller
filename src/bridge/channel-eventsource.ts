@@ -15,7 +15,7 @@
  * 时序事实（Investigator 实证，ST 1.19.1，仍有效）：
  *   public/lib/eventemitter.js：`emit` 是 async，逐条 `await listeners[i].apply(...)`
  *   → **监听器返回 promise 会被等到**（时序方案「乙」：生成前 await 清洗）。
- *   现有 8s 硬超时保证监听器必然 resolve，绝不冻结发送链。
+ *   现有 15s 硬超时保证监听器必然 resolve，绝不冻结发送链。
  * ============================================================================
  */
 
@@ -133,3 +133,4 @@ export function createEventSourceChannel(): EventChannel {
     },
   };
 }
+

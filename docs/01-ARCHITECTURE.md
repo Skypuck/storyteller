@@ -83,7 +83,7 @@
    ├─► 输出 JSON → 容错提取 → Zod（CleansedJudgmentFromLlm）→ 注入 difficulty → CleansedJudgment
    ├─► 直接 rollD20(request)（清洗结果直接进 D20，owner 拍板）
    ├─► composeCleansedUserInput（清洗文本 + 已定裁决 + 掷骰结果）写回
-   ├─► 8s 硬超时 / 非 JSON / Zod 不过 → **一律 resolve 回原输入**（绝不阻塞/挂起主模型）
+   ├─► 15s 硬超时 / 非 JSON / Zod 不过 → **一律 resolve 回原输入**（绝不阻塞/挂起主模型）
    │
    ▼ ⑥ 主模型生成
    └─► 楼层式对照 UI：默认显示原话，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断
@@ -96,4 +96,5 @@
 - `eventOn` **只存在于助手脚本 iframe**（`src/iframe/predefine.js` 注入）；主窗口无全局 `eventOn` → 事件只能走 eventSource（ADR-020 豁免）。
 - `message_sent` **不能当改写点**（提示词未组装）；只做「记录发送意图 + 锚点 chat_id」。
 - **写回点唯一**：仅 `CHAT_COMPLETION_PROMPT_READY`（早于 GENERATE_AFTER_DATA、改同批数据副本）；后者仅观测，双重写回会重复改写。
-- **硬约束（Reviewer 验收第 4 条）**：监听器/`cleanseMessageArray` 必须**始终 resolve**（绝不 reject 撒手），否则宿主 `await emit(...)` 永久挂起。清洗 8s 硬超时兜底，超时/失败一律 resolve 回原输入。
+- **硬约束（Reviewer 验收第 4 条）**：监听器/`cleanseMessageArray` 必须**始终 resolve**（绝不 reject 撒手），否则宿主 `await emit(...)` 永久挂起。清洗 15s 硬超时兜底，超时/失败一律 resolve 回原输入。
+

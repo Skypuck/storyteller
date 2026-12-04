@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CleanseError, extractJsonObject, resolveGenerateRaw, runCleansingSession } from './cleanse-session';
+import { CLEANSE_TIMEOUT_MS, CleanseError, extractJsonObject, resolveGenerateRaw, runCleansingSession } from './cleanse-session';
 import { TavernHelperLike } from './tavern';
 
 /** 独立清洗会话单元测试 — 解析容错 / Zod 校验 / 掷骰接线 / 失败抛错。
@@ -31,6 +31,12 @@ const VALID_JSON = JSON.stringify({
   advantageState: 'normal',
   forcedOutcome: 'none',
   cleansedText: '我用力撬开这扇木门',
+});
+
+describe('CLEANSE_TIMEOUT_MS — 超时阈值（owner 拍板 15s）', () => {
+  it('为 15000ms（2026-12-05 从 8000 放宽）', () => {
+    expect(CLEANSE_TIMEOUT_MS).toBe(15000);
+  });
 });
 
 describe('extractJsonObject — 容错解析', () => {
@@ -164,6 +170,18 @@ describe('runCleansingSession — 失败必须抛错（调用方放行原输入�
     await expect(
       runCleansingSession(th, '撬门', { difficulty: 1, targetDC: 12 }),
     ).rejects.toMatchObject({ name: 'CleanseError', generateRawSource: 'missing' });
+  });
+
+  it('超时：注入不同 cleanseTimeoutMs 值时窗口随之变化（不必真等）', async () => {
+    // 极短超时：generateRaw 永不 resolve → 应在 ~30ms 内抛超时错
+    const never = (): Promise<string> => new Promise(() => undefined);
+    const th = thWithGenerateRaw(never);
+    const t0 = Date.now();
+    await expect(
+      runCleansingSession(th, '撬门', { difficulty: 1, targetDC: 12, timeoutMs: 30 }),
+    ).rejects.toThrow(/超时/);
+    const elapsed = Date.now() - t0;
+    expect(elapsed).toBeLessThan(1000); // 证明用的是注入值而非默认 15000
   });
 
   it('generateRaw 抛错 → 冒泡为 CleanseError 且携带 source', async () => {

@@ -52,7 +52,7 @@ Storyteller（酒馆扩展）在酒馆里「用户点发送 → 生成前」拦�
 3. **清洗子会话**：`window.TavernHelper.generateRaw`（对象成员，主窗口直接可用）。
 4. **注入/读消息/其他效果层**：`window.TavernHelper.injectPrompts` / `getChatMessages` / `setChatMessages` 等，主窗口直接可用。
 5. **UI 挂载**：主窗口直接 DOM 操作（无 iframe 隐藏问题；ST 扩展本来就在主窗口，`document` 就是主窗口 document）。
-6. **时序乙**：`CHAT_COMPLETION_PROMPT_READY`（首选，宿主 emit 后直接采用 eventData.chat）或 `GENERATE_AFTER_DATA`（备选）回调 await 清洗 + return promise + 8s 硬超时。
+6. **时序乙**：`CHAT_COMPLETION_PROMPT_READY`（首选，宿主 emit 后直接采用 eventData.chat）或 `GENERATE_AFTER_DATA`（备选）回调 await 清洗 + return promise + 15s 硬超时。
 
 **给 Dev 的最短可行路径（最终定案）**：保留 manifest.json + 根 index.js（扩展通道不变）；事件注册改为 `SillyTavern.getContext().eventSource.on(...)`（挂 `CHAT_COMPLETION_PROMPT_READY` 首选 / `GENERATE_AFTER_DATA` 备选，`MESSAGE_SENT` 仅记录）；清洗子会话 `window.TavernHelper.generateRaw`；效果层全走 TavernHelper；DOM 直接用主窗口 document；自检 6 行。
 
@@ -446,3 +446,5 @@ chat 数组取到的原话 `mes` **不一定等于** `generate_data.prompt` 里�
 **缓解现状**：一级（MESSAGE_SENT 锚点）不受影响——锚点是 ST 自己发的 `chat_id`，指向玩家真实发送的那条。**只有二级（最新用户楼兜底）暴露**。故：一级命中时安全；仅当锚点缺失/陈旧走二级时，才可能撞上此类模板。
 
 **将来排查线索**：若 owner 报「读到的输入是套话/模板」，优先检查 ① 是否走了二级兜底（自检区「本次读到的输入」的来源标注不是 `MESSAGE_SENT 锚点`）；② 是否有插件往 chat 写了 role:user 的模板。
+
+

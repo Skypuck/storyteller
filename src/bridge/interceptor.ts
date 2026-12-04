@@ -17,7 +17,7 @@
  *   - 时序（Investigator 实证 ST 1.19.1）：eventSource.emit 是 async、逐条 await 监听器
  *     → **监听器必须 return promise**（不能 void），宿主才会等到改写完成。
  *   - **硬约束：监听器/cleanseMessageArray 必须始终 resolve**（绝不 reject 撒手），
- *     否则 `await emit(...)` 永久挂起，用户卡在「正在生成」。清洗 8s 硬超时兜底，
+ *     否则 `await emit(...)` 永久挂起，用户卡在「正在生成」。清洗 15s 硬超时兜底，
  *     超时/失败一律 resolve 回原输入（放行，不阻塞主模型）。
  * 效果层一律走酒馆助手（AGENTS.md §2.5 + ADR-020 豁免限事件一项）。
  * ============================================================================
@@ -25,29 +25,23 @@
 
 import { EVENTS } from './events';
 import type { EventChannel } from './channel-types';
+import { DEFAULT_CONFIG, type StorytellerConfig } from '../config/settings';
+import {
+  findWriteBackIndex,
+  messageText,
+  setMessageText,
+  DEFAULT_WRITE_BACK_PREFIX_LEN,
+  type SendingMessageLike,
+} from './write-back';
 
-/** 单条发送消息（SendingMessage 的最小子集）。
- * ST 消息结构：prompt 数组用 `{role, content}`；chat 数组用 `{name, is_user, mes}`。
- * 两形态都兼容：读取 content ?? mes，写回两边都写。 */
-export interface SendingMessageLike {
-  role?: string;
-  content?: string;
-  /** ST chat 消息文本字段（chat 数组形态，如 PROMPT_READY 的 eventData.chat）。 */
-  mes?: string;
-  name?: string;
-  is_user?: boolean;
-}
+// S1（docs/11）：写回相关实现已抽到 src/bridge/write-back/，此处 re-export 保持向后兼容。
+export { findWriteBackIndex, messageText, setMessageText, DEFAULT_WRITE_BACK_PREFIX_LEN as WRITE_BACK_PREFIX_LEN };
+export type { SendingMessageLike };
 
-/** 取消息文本：content ?? mes（兼容 prompt/chat 两种数组形态）。 */
-export function messageText(m: SendingMessageLike): string {
-  return typeof m.content === 'string' && m.content.length > 0 ? m.content : (typeof m.mes === 'string' ? m.mes : '');
-}
+/** 配置读取器（注入 ConfigPort.get；默认读 DEFAULT_CONFIG，便于单测）。 */
+export type ConfigReader = <K extends keyof StorytellerConfig>(key: K) => StorytellerConfig[K];
 
-/** 写回消息文本：content 与 mes 都写（两形态都生效）。 */
-export function setMessageText(m: SendingMessageLike, text: string): void {
-  if ('content' in m) m.content = text;
-  if ('mes' in m) m.mes = text;
-}
+export const defaultConfigReader: ConfigReader = (key) => DEFAULT_CONFIG[key];
 
 /** 拦截结果（供 UI 展示与写回）。 */
 export interface InterceptOutcome {
@@ -104,27 +98,6 @@ export function shouldSkipCleanse(text: string): boolean {
   return false;
 }
 
-/** 写回定位前缀长度（docs/08 B：原话前 10 字）。 */
-export const WRITE_BACK_PREFIX_LEN = 10;
-
-/**
- * 定位写回目标（docs/08 B，不能用内容全等）：
- * 从后往前找第一条 role==='user' 且文本包含「原话前 10 字」的消息。
- * 未命中返回 -1（调用方直通并在自检标注）。
- */
-export function findWriteBackIndex(list: readonly SendingMessageLike[], rawInput: string): number {
-  const prefix = rawInput.trim().slice(0, WRITE_BACK_PREFIX_LEN);
-  if (prefix.length === 0) return -1;
-  for (let i = list.length - 1; i >= 0; i--) {
-    const m = list[i];
-    if (!m) continue;
-    if (m.role !== 'user' && m.is_user !== true) continue;
-    const text = messageText(m);
-    if (text.includes(prefix)) return i;
-  }
-  return -1;
-}
-
 /**
  * 安装提示词拦截器（ADR-020：eventSource 收事件，时序乙：await 清洗）。
  * @param channel 事件通道（createEventSourceChannel()）
@@ -132,6 +105,7 @@ export function findWriteBackIndex(list: readonly SendingMessageLike[], rawInput
  * @param handler 清洗处理器
  * @param log 日志
  * @param onProbe 探针回调（UI 计数）
+ * @param config 配置读取（默认用 DEFAULT_CONFIG；真实运行时由 main 注入 ConfigPort）
  */
 export function installPromptInterceptors(
   channel: EventChannel,
@@ -144,6 +118,7 @@ export function installPromptInterceptors(
   handler: CleanseHandler,
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
+  config: ConfigReader = defaultConfigReader,
 ): PromptInterceptHandle {
   const records: ProbeRecord[] = [];
   const attached: string[] = [];
@@ -271,7 +246,8 @@ export function installPromptInterceptors(
       }
       lastReadInputText = raw;
       lastReadSourceText = source;
-      record(eventName, `玩家原话取自 ${source}：『${raw.slice(0, 20)}${raw.length > 20 ? '…' : ''}』（${raw.length} 字）；prompt 数组 ${shape}`);
+      const previewChars = config('probe.previewChars');
+      record(eventName, `玩家原话取自 ${source}：『${raw.slice(0, previewChars)}${raw.length > previewChars ? '…' : ''}』（${raw.length} 字）；prompt 数组 ${shape}`);
       if (shouldSkipCleanse(raw)) return;
       // 幂等：本回合已对这句原话洗过（可能是首选事件洗的）→ 备选直接跳过。
       if (handledRaws.has(raw)) {
@@ -290,12 +266,13 @@ export function installPromptInterceptors(
           // 写回定位（docs/08 B）：不能用内容全等（chat 原始 mes 会经用户正则、文件内容、
           // reasoning 追加才进 prompt 数组）→ 按「倒数第一条 role:user 且 content 含原话前 10 字」定位。
           const list = Array.isArray(arr) ? (arr as SendingMessageLike[]) : [];
-          const writeIdx = findWriteBackIndex(list, raw);
+          const writeIdx = findWriteBackIndex(list, raw, config('writeBack.prefixLen'));
           if (writeIdx >= 0) {
             setMessageText(list[writeIdx], outcome.finalInput);
             handledRaws.add(raw);
-            // 防御集合无限增长：只保留最近 20 条
-            if (handledRaws.size > 20) {
+            // 防御集合无限增长：只保留最近 N 条（N 来自配置 idempotency.cacheMax）
+            const cacheMax = config('idempotency.cacheMax');
+            if (handledRaws.size > cacheMax) {
               const oldest = handledRaws.values().next().value;
               if (typeof oldest === 'string') handledRaws.delete(oldest);
             }
@@ -344,7 +321,7 @@ export function installPromptInterceptors(
   });
 
   // ② 聊天补全提示词就绪 —— **首选改写点**（宿主 emit 后直接采用 eventData.chat）。
-  //   返回 promise（await 清洗），宿主会等；8s 硬超时兜底，绝不挂住发送链。
+  //   返回 promise（await 清洗），宿主会等；15s 硬超时兜底，绝不挂住发送链。
   attach(
     EVENTS.CHAT_COMPLETION_PROMPT_READY,
     (payload) => {
@@ -382,3 +359,5 @@ export function installPromptInterceptors(
     lastWriteBack: () => lastWriteBackStatus,
   };
 }
+
+

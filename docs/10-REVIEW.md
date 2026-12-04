@@ -25,7 +25,7 @@
 - **待 owner 拍板**：架构选型（方式 A 助手脚本 vs 方式 B 扩展 + eventSource 豁免）。
 - **Dev 待办**（选型定后）：按 docs/08 结论修事件通道、改回 TavernHelper.generateRaw 清洗子会话、自检精简、docs/01/02 同步。
 
-**2026-12-05 更新（owner 最终定案，第三次澄清）**：最终形态 = **ST 扩展安装通道 + 酒馆助手实现效果，两者都要**（A/B 伪二选一作废，ADR-020）。事件收发送 = `SillyTavern.getContext().eventSource`（明示豁免，限收事件）；效果层全走 `window.TavernHelper`（generateRaw 清洗 / injectPrompts 注入）；时序乙 = 生成前事件 await 清洗、监听器 return promise、8s 硬超时。Dev 按 ADR-020 实现（扩展通道保留、事件改 eventSource、效果层走助手、自检 6 行），Reviewer 按「扩展安装 + 助手效果」核对验收清单第 ⑧ 条（事件通道可用 eventSource 但限豁免范围，其余效果层走助手）。
+**2026-12-05 更新（owner 最终定案，第三次澄清）**：最终形态 = **ST 扩展安装通道 + 酒馆助手实现效果，两者都要**（A/B 伪二选一作废，ADR-020）。事件收发送 = `SillyTavern.getContext().eventSource`（明示豁免，限收事件）；效果层全走 `window.TavernHelper`（generateRaw 清洗 / injectPrompts 注入）；时序乙 = 生成前事件 await 清洗、监听器 return promise、8s 硬超时（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）。Dev 按 ADR-020 实现（扩展通道保留、事件改 eventSource、效果层走助手、自检 6 行），Reviewer 按「扩展安装 + 助手效果」核对验收清单第 ⑧ 条（事件通道可用 eventSource 但限豁免范围，其余效果层走助手）。
 
 ---
 
@@ -53,7 +53,7 @@ owner → Linger（理解并转达意图、串流程）→ Investigator（取证
 ### 2.1 第一轮（ed74480 + 0394de4）
 
 - 初判「合格可进 PR」——前提错误，已改判（见 2.2）。
-- 已核实通过项：Zod 契约（CleansedJudgment 双 Schema + 非法输出回退）、失败/超时兜底（8s）、幂等（CLEANSED_MARKER）、dryRun 不改、楼层式 UI 三级挂载、check 73 全绿、build 正常、提示词集中（prompts/cleanse.ts）、微内核纯净（kernel/plugins 无 DOM/助手 API，grep 无命中）。
+- 已核实通过项：Zod 契约（CleansedJudgment 双 Schema + 非法输出回退）、失败/超时兜底（8s）（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）、幂等（CLEANSED_MARKER）、dryRun 不改、楼层式 UI 三级挂载、check 73 全绿、build 正常、提示词集中（prompts/cleanse.ts）、微内核纯净（kernel/plugins 无 DOM/助手 API，grep 无命中）。
 
 ### 2.2 改判（Linger 裁定 + docs/08 取证后）
 
@@ -68,7 +68,7 @@ owner → Linger（理解并转达意图、串流程）→ Investigator（取证
 
 - 结构合格：契约先行（EventChannel 统一接口）、适配层收口（仅 bridge）、事件名与 docs/08 一致、未接线未进 bundle。
 - 小问题（拍板后处理）：① 事件名三处重复（events.ts / tavern.ts / channel-types.ts），接线时合一；② dispose 未持有注册时引用，取不到事件源时漏监听；③ 两实现无单测，接线时补契约测试。
-- **上报缺口：异步清洗 vs 生成前同步窗口（2026-12-05 更正后口径）**。原判断「宿主 emit 后不等异步回调、改写赶不上」**已被 Investigator 取证推翻**：ST 的 `eventSource.emit` 是 async 且**逐条 `await` 监听器**（`public/lib/eventemitter.js`），宿主调用点也是 `await emit`（`public/script.js` L5318 GENERATE_AFTER_DATA / L4037 CHAT_COMPLETION_PROMPT_READY）。因此监听器内 async 清洗（await generateRaw）**在技术上可行**，宿主会等 promise resolve。问题从「技术上能不能」变为「要不要让用户多等这几秒」——纯体验取舍。真实约束：① 必须硬超时（现有 8s）——监听器永不 resolve 会冻结整条发送链（龙血玄黄 `init.ts` L142/L651 注释实证）；② 改写点首选 `CHAT_COMPLETION_PROMPT_READY`（宿主 emit 后直接采用 `eventData.chat`），`GENERATION_AFTER_COMMANDS` 仅观测。三选一真实含义：甲（message_sent 预启动清洗 + 生成前事件同步套用，未就绪放行，当轮零等待、下一轮生效）/ 乙（生成前事件直接 await 清洗，当轮必生效、用户等几秒）/ 丙（甲+乙兜底，可加等待上限）。已上报 owner 拍板（证据链见 docs/08「事件时间窗」章节）。
+- **上报缺口：异步清洗 vs 生成前同步窗口（2026-12-05 更正后口径）**。原判断「宿主 emit 后不等异步回调、改写赶不上」**已被 Investigator 取证推翻**：ST 的 `eventSource.emit` 是 async 且**逐条 `await` 监听器**（`public/lib/eventemitter.js`），宿主调用点也是 `await emit`（`public/script.js` L5318 GENERATE_AFTER_DATA / L4037 CHAT_COMPLETION_PROMPT_READY）。因此监听器内 async 清洗（await generateRaw）**在技术上可行**，宿主会等 promise resolve。问题从「技术上能不能」变为「要不要让用户多等这几秒」——纯体验取舍。真实约束：① 必须硬超时（现有 8s）（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）——监听器永不 resolve 会冻结整条发送链（龙血玄黄 `init.ts` L142/L651 注释实证）；② 改写点首选 `CHAT_COMPLETION_PROMPT_READY`（宿主 emit 后直接采用 `eventData.chat`），`GENERATION_AFTER_COMMANDS` 仅观测。三选一真实含义：甲（message_sent 预启动清洗 + 生成前事件同步套用，未就绪放行，当轮零等待、下一轮生效）/ 乙（生成前事件直接 await 清洗，当轮必生效、用户等几秒）/ 丙（甲+乙兜底，可加等待上限）。已上报 owner 拍板（证据链见 docs/08「事件时间窗」章节）。
 
 ## 三、整改清单（Dev 下一轮）
 
@@ -81,3 +81,7 @@ owner → Linger（理解并转达意图、串流程）→ Investigator（取证
 
 1. A/B 安装形态取舍（owner 拍板中）。
 2. 异步清洗 vs 同步生成前窗口（甲/乙/丙，owner 拍板中）。
+
+
+
+

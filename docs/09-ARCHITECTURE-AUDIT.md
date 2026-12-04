@@ -38,8 +38,8 @@
    - `public/script.js` L5318：`await eventSource.emit(event_types.GENERATE_AFTER_DATA, generate_data, dryRun);` 之后才 `finishGenerating()` 读 prompt 调 API；
    - `public/script.js` L4037：`await eventSource.emit(event_types.CHAT_COMPLETION_PROMPT_READY, eventData); prompt = eventData.chat;` 之后**直接采用** eventData.chat，并带 `eventAbortController.signal.throwIfAborted()` 兜底。
    - 因此**改写点首选 `CHAT_COMPLETION_PROMPT_READY`**（宿主直接采用 eventData.chat），`GENERATION_AFTER_COMMANDS` 仅观测。
-   - **两条硬约束（实现必须遵守）**：① 必须硬超时（现有 8s）——监听器永不 resolve 会冻结整条发送链（龙血玄黄 `init.ts` L142/L651 注释实证）；② 超时/失败一律放行原输入。
-   - **（2026-12-05 最终定案）**：owner 澄清 A/B 是伪二选一，最终形态 = **ST 扩展安装 + 助手实现效果**。事件收发送经 `SillyTavern.getContext().eventSource`（ADR-020 明示豁免，限收事件），效果层全走 `window.TavernHelper`（generateRaw 清洗 / injectPrompts 注入 / getChatMessages 读改写）；时序乙 = 生成前事件 await 清洗、监听器 return promise、8s 硬超时。ADR-018/019 作废，以 ADR-020 为准。
+   - **两条硬约束（实现必须遵守）**：① 必须硬超时（当前 15s）——监听器永不 resolve 会冻结整条发送链（龙血玄黄 `init.ts` L142/L651 注释实证）；② 超时/失败一律放行原输入。
+   - **（2026-12-05 最终定案）**：owner 澄清 A/B 是伪二选一，最终形态 = **ST 扩展安装 + 助手实现效果**。事件收发送经 `SillyTavern.getContext().eventSource`（ADR-020 明示豁免，限收事件），效果层全走 `window.TavernHelper`（generateRaw 清洗 / injectPrompts 注入 / getChatMessages 读改写）；时序乙 = 生成前事件 await 清洗、监听器 return promise、15s 硬超时。ADR-018/019 作废，以 ADR-020 为准。
 
 **6. 自检区条目——存在冗余（见五），建议精简。**
 
@@ -132,3 +132,6 @@ docs/07 §十/§十一 的结论「eventOn 不在 TavernHelper 上，而是父�
 1. **owner 安装方式**：README 方式 A（ST 扩展通道，主窗口）还是方式 B（助手全局脚本，iframe）？方式不同，事件通道结论相反（方式 B 下全局 eventOn 存在）。需 owner 确认。
 2. **实际酒馆 ST 版本**：是否 ≥1.13.15（影响 `GENERATE_AFTER_DATA` 的 dry_run 参数）。
 3. **改 prompt/chat 数组后宿主是否采用**：需真实酒馆实测（docs/08「仍未核实」第 3 条）。
+
+
+

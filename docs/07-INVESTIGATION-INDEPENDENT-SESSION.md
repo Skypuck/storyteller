@@ -78,7 +78,7 @@
 ## 七、实施记录（2026-12-04）
 - `src/pipeline/types.ts`：新增 `CleansedJudgmentSchema`（含 difficulty）+ `CleansedJudgmentFromLlmSchema`（LLM 只产出不含 difficulty 的部分，difficulty 由全局设置注入）；`CleansingTrace` 增加 `judgment` 字段。
 - `src/prompts/cleanse.ts`（新）：清洗系统提示词（短、严格单 JSON）+ 写回文本组装 `composeCleansedUserInput`。
-- `src/bridge/cleanse-session.ts`（新）：`runCleansingSession` —— `TavernHelper.generateRaw`（should_silence、max_chat_history:0、ordered_prompts）→ JSON 容错提取 → Zod → **rollD20** → 写回文本；超时（8s）/失败一律抛错。
+- `src/bridge/cleanse-session.ts`（新）：`runCleansingSession` —— `TavernHelper.generateRaw`（should_silence、max_chat_history:0、ordered_prompts）→ JSON 容错提取 → Zod → **rollD20** → 写回文本；超时（8s）/失败一律抛错（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）。
 - `src/bridge/interceptor.ts`（新）：`installGenerateInterceptor` —— 包装 `TavernHelper.generateRaw`，从 `options.user_input`/`prompt` 取原始输入，清洗后**写回**；无 user_input（内部静默生成）透传；失败放行原输入；可卸载。
 - `src/bridge/main.ts`：主链路改为拦截驱动（不再依赖渲染后事件沾边）；浮层状态点改为「清洗状态」（绿=已清洗并交给主模型 / 红=失败已直通 / 灰=待清洗）；面板数据接新 `judgment`。
 - `src/visuals/drag.ts`（新）+ `overlay.ts` / `settings-window.ts`：浮窗与浮层可拖动（标题栏）可关闭（✕）。
@@ -211,3 +211,5 @@ ge = e(t.MESSAGE_SENT, (...) => { ... });
 ### 11.4 勘误（2026-12-05，Linger 裁定）
 - 11.2 表内「generateRaw 全局函数」**错误**：`TavernHelper.generateRaw` 真实存在，清洗子会话走它；`getGlobalFn('generateRaw')` 在扩展主窗口拿不到，会恒失败。
 - 「eventOn 是父窗口/window 全局函数、狐神抚实证可用」**前提缺漏**：狐神抚能取到是因为它是**助手脚本（iframe）**；ST 扩展通道跑在主窗口，`getGlobalFn('eventOn')` 恒 undefined（docs/08 结论一）。
+
+

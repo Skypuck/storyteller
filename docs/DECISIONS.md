@@ -112,7 +112,7 @@
   - **独立清洗会话**：`runCleansingSession` 调 `TavernHelper.generateRaw({ should_silence: true, max_chat_history: 0, ordered_prompts: [清洗系统说明, 原始输入] })`——静默、无历史、输出短 JSON，速度优先；默认用当前主连接，可传 `custom_api` 轻量模型。
   - **输出契约（owner 拍板 ②）**：`CleansedJudgment` = `{ targetDC, difficulty, advantageState, forcedOutcome, expressionType, actionDescription, cleansedText }`，Zod 严格校验；LLM 只产出不含 `difficulty` 的部分（`CleansedJudgmentFromLlmSchema`），`difficulty` 由全局设置注入，保证 UI 难度设置生效。
   - **直接掷骰**：清洗完立即 `rollD20`，把 `DiceResult` 与清洗文本一并由 `composeCleansedUserInput` 组装成写回文本（含「已完成的裁定（必须遵守）」）。
-  - **失败即放行**：非 JSON / Zod 不通过 / 8s 超时 / 无 `generateRaw` → 抛错，拦截器放行**原输入**，绝不阻塞主模型（浮层圆点变红提示「已直通原输入」）。
+  - **失败即放行**：非 JSON / Zod 不通过 / 8s 超时 / 无 `generateRaw`（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人） → 抛错，拦截器放行**原输入**，绝不阻塞主模型（浮层圆点变红提示「已直通原输入」）。
   - **所有消息都拦**（owner 拍板 ③），只拦非确定性的优化留后续。
   - **UI**：浮层状态点语义改为清洗状态（绿=已清洗并交给主模型 / 红=失败已直通 / 灰=待清洗）；浮层与设置窗均可拖动（标题栏）+ 关闭（✕）。
 - **原因**：不拦截就没有清洗；不改写 `user_input` 主模型就用不到清洗结果；不做结构化判定就无法「清洗结果直接进掷骰器」。三件事必须同时成立。
@@ -178,7 +178,7 @@
   - **事件通道 = `SillyTavern.getContext().eventSource.on(...)`**（主窗口唯一能收事件的通道）。
   - 本条作为 AGENTS.md §2.5「不读、不尊重、不兼容原生酒馆实现」的**明示豁免**：**仅「收发送事件」这一项允许用原生 eventSource**，其余（楼层变量、注入、静默生文、UI 等）一律仍走酒馆助手 API。
   - 挂载点：`GENERATE_AFTER_DATA`（改 `generate_data.prompt` 消息数组）或 `CHAT_COMPLETION_PROMPT_READY`（改 `eventData.chat`，**首选**——宿主 emit 后直接采用 `eventData.chat`，并带 `throwIfAborted` 兜底）；`MESSAGE_SENT` 仅记录发送意图；`GENERATION_AFTER_COMMANDS` 仅观测。
-  - 时序方案「乙」：在生成前事件里 **await 清洗**（监听器必须 `return` promise，让 emit 的 await 真正等到改写完成；当轮必生效，用户等几秒）；**保留 8s 硬超时**，超时/失败放行原输入。
+  - 时序方案「乙」：在生成前事件里 **await 清洗**（监听器必须 `return` promise，让 emit 的 await 真正等到改写完成；当轮必生效，用户等几秒）；**保留 8s 硬超时**，超时/失败放行原输入。（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）
 - **原因**：owner 拍板；这是扩展形态下唯一可行路径（证据见 docs/08 结论 + 事件时间窗章节）。此豁免必须写进 ADR，避免后续 Agent 误当「兼容原生」扩大化。
 
 ## ADR-019：通道选型 = 酒馆助手脚本形态（方案 A）+ 时序乙（owner 拍板，2026-12-05）
@@ -190,7 +190,7 @@
   - **安装形态改为「酒馆助手全局脚本」**（README 方式 B：`import 'https://.../narrative-engine.js'`），不再走 ST 扩展 manifest 通道。运行环境 = 助手创建的隐藏 iframe。
   - **事件通道 = iframe 全局 `eventOn`**（`tavern_events.MESSAGE_SENT` 等；狐神抚同款 `getFn` 写法）。**不需要、不使用** `SillyTavern.getContext().eventSource` —— 无 §2.5 冲突、无豁免。
   - **挂载点**：`CHAT_COMPLETION_PROMPT_READY`（改 `eventData.chat`，首选）/ `GENERATE_AFTER_DATA`（改 `generate_data.prompt`，备选）；`MESSAGE_SENT` 仅记录发送意图；`GENERATION_AFTER_COMMANDS` 仅观测。
-  - **时序乙**：生成前事件里 **await 清洗**，监听器 return promise；8s 硬超时，超时/失败放行原输入。
+  - **时序乙**：生成前事件里 **await 清洗**，监听器 return promise；8s 硬超时，超时/失败放行原输入。（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）
   - **清洗子会话**：`TavernHelper.generateRaw`（iframe 里对象成员与全局都有；先对象成员 → 再全局回落，来源写自检）。
   - **UI 挂载**：脚本 iframe 隐藏（`v-show="false"`），所有 DOM 走 `parent.document`（狐神抚 `D = window.parent; R = D.document` 同款）。
 - **原因**：owner 最终拍板；方案 A 完全符合 AGENTS.md §2.5「只走助手、不碰原生」，无需豁免；狐神抚为同形态活样板。
@@ -204,6 +204,8 @@
   - **事件 = `SillyTavern.getContext().eventSource.on(...)`**（龙血玄黄插件模式同款，L624 MESSAGE_SENT / L942 GENERATION_AFTER_COMMANDS）。事件名用 `window.TavernHelper.tavern_events` 或 `getContext().eventTypes`。**这是唯一需要原生 eventSource 的部分——ADRG §2.5 明示豁免（限「收发送事件」一项）**。
   - **效果层全走助手**：清洗子会话 `window.TavernHelper.generateRaw`；注入 `injectPrompts`；读/写消息 `getChatMessages`/`setChatMessages`；UI 主窗口 DOM 直接操作。
   - **挂载点**：`CHAT_COMPLETION_PROMPT_READY`（首选，宿主 emit 后直接采用 eventData.chat）/ `GENERATE_AFTER_DATA`（备选，改 generate_data.prompt）；`MESSAGE_SENT` 仅记录；`GENERATION_AFTER_COMMANDS` 仅观测。
-  - **时序乙**：生成前事件 await 清洗，监听器 return promise；8s 硬超时，超时/失败放行原输入。
+  - **时序乙**：生成前事件 await 清洗，监听器 return promise；8s 硬超时，超时/失败放行原输入。（后续变更：owner 2026-12-05 拍板 8s → 15s，语义不变：超时即放行原输入、不写裁定、不卡人）
   - 自检精简约 6 行；check 全绿 + build + push；文档同步；owner 傻瓜版验证步骤。
 - **原因**：owner 最终澄清；与龙血玄黄模式一致（插件形态安装、大量能力通过助手/脚本机制提供）；唯一同时满足「扩展安装 + 助手效果」的路径。
+
+

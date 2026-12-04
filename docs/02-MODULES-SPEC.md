@@ -69,7 +69,7 @@
    - **监听器必须 `return` promise**（宿主 emit 逐条 await → 时序乙：当轮必生效）。
    - **preferLast 接线**：改写事件注册时传 `{ preferLast: true }` → `eventMakeLast`（保证改写最后跑、不被后续监听器覆盖），取不到回落 `eventSource.on`。
    - **幂等**：`handledRaws` 集合（按原话记录本回合已清洗，不依赖改写标记）；`MESSAGE_SENT`（新回合）清空；上限 20 条。
-   - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则宿主 `await emit(...)` 永久挂起）；8s 硬超时，超时/失败 resolve 回原输入。
+   - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则宿主 `await emit(...)` 永久挂起）；15s 硬超时，超时/失败 resolve 回原输入。
 4. **效果层一律走助手**：清洗子会话 `TavernHelper.generateRaw`（成员优先 → 全局回落，来源写自检）；注入 `injectPrompts`；读/写消息 `getChatMessages`/`setChatMessages`；楼层读取 `retrieveDisplayedMessage`。
 5. **UI**：主窗口直接 DOM（扩展在主窗口；`dom-host.ts` 收口，主窗口返回自身）。
 6. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
@@ -86,3 +86,4 @@
    - 最近一次事件收到（payload 摘要）。
 2. **楼层式对照条目**：默认显示**原话**，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断；挂载楼层 → 聊天区 → body 三级。
 3. **已删除项**（docs/09 §5.2）：恒 true 的「助手：有/无」；不进 UI 的 50 条探针日志；「事件注册结果」不再污染「最近一次事件收到」行。
+

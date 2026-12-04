@@ -12,6 +12,7 @@ import {
 } from '../prompts/cleanse';
 import { TavernHelperLike } from './tavern';
 import { getGlobalFn } from './events';
+import { DEFAULT_CONFIG } from '../config/settings';
 
 /**
  * ============================================================================
@@ -29,8 +30,12 @@ import { getGlobalFn } from './events';
  * ============================================================================
  */
 
-/** 清洗会话超时（毫秒）。超时即放行原输入，保证不卡住主模型。 */
-export const CLEANSE_TIMEOUT_MS = 8000;
+/**
+ * 清洗会话默认超时（毫秒）。**真实值来自配置层 `cleanse.timeoutMs`**（默认 15000）。
+ * 保留本常量仅为向后兼容（旧代码/测试引用）；运行时一律经 options.timeoutMs 或
+ * ConfigPort.get('cleanse.timeoutMs') 注入，**不在此写死数字语义**。
+ */
+export const CLEANSE_TIMEOUT_MS = DEFAULT_CONFIG['cleanse.timeoutMs'];
 
 /** generateRaw 的最小配置子集（与官方 @types/function/generate.d.ts 对齐）。 */
 export interface GenerateRawConfigLike {

@@ -71,6 +71,8 @@
    - **幂等**：`handledRaws` 集合（按原话记录本回合已清洗，不依赖改写标记）；`MESSAGE_SENT`（新回合）清空；上限 20 条。
    - **硬约束：监听器/`cleanseMessageArray` 必须始终 resolve**（绝不 reject 撒手，否则宿主 `await emit(...)` 永久挂起）；15s 硬超时，超时/失败 resolve 回原输入。
 4. **效果层一律走助手**：清洗子会话 `TavernHelper.generateRaw`（成员优先 → 全局回落，来源写自检）；注入 `injectPrompts`；读/写消息 `getChatMessages`/`setChatMessages`；楼层读取 `retrieveDisplayedMessage`。
+
+4.1 **优劣势语义优先级（Linger 裁定，S5）**：**判定产出优先** —— `DiceRequest.advantageState` 以清洗判定的 `advantageState` 为准；配置 `d20.advantageRule` **仅在判定未给出有效值时才兜底**，绝不覆盖判定结果。理由：链路核心价值是「清洗判定 → 掷骰」，配置默认若吞掉判定，掷骰就白算了。
 5. **UI**：主窗口直接 DOM（扩展在主窗口；`dom-host.ts` 收口，主窗口返回自身）。
 6. **探针**：记录每个事件是否真触发、最近命中事件、最近 payload 摘要（诊断写进 UI，owner 不看控制台）；50 条探针日志不进 UI（docs/09 §5.2 降级）。
 

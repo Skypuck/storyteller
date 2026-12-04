@@ -100,6 +100,9 @@ export function renderOverlay(
   inject?: { ok: boolean | null; chars: number; rollLabel: string },
   selfCheck?: SelfCheckState | null,
   previewChars: number = DEFAULT_CONFIG['selfCheck.previewChars'],
+  showSelfCheck: boolean = DEFAULT_CONFIG['selfCheck.show'],
+  lineLimit: number = DEFAULT_CONFIG['selfCheck.lineLimit'],
+  showProbe: boolean = DEFAULT_CONFIG['selfCheck.showProbe'],
 ): void {
   // 方案 A（助手 iframe）：DOM 一律经 ensureContainer 收口到宿主文档。
   const container = ensureContainer(containerId);
@@ -129,7 +132,7 @@ export function renderOverlay(
         : selfCheck?.generateRawSource === 'missing'
           ? '未找到'
           : '(待首次清洗)';
-  const selfCheckHtml = selfCheck
+  const selfCheckHtml = selfCheck && showSelfCheck
     ? `
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid #3a4152">
         <div style="font-weight:600;margin-bottom:4px">自检</div>
@@ -140,9 +143,9 @@ export function renderOverlay(
           <div>本次读到的输入：${escapeHtml(selfCheck.lastReadInput ? `『${selfCheck.lastReadInput.slice(0, previewChars)}${selfCheck.lastReadInput.length > previewChars ? '…' : ''}』` : '(尚无)')}${selfCheck.lastReadSource ? ` <span style="color:#7bd88f">${escapeHtml(selfCheck.lastReadSource)}</span>` : ''}</div>
           <div>写回：${selfCheck.lastWriteBack ? escapeHtml(selfCheck.lastWriteBack) : '(尚无)'}</div>
           <div style="margin-top:4px">事件触发次数：</div>
-          ${selfCheck.events.length === 0 ? '<div style="color:#ff7b72">（还没有注册到事件）</div>' : selfCheck.events.map((e) => `<div>· ${escapeHtml(e.event)}：${e.count} 次</div>`).join('')}
-          <div style="margin-top:4px">最近一次事件收到：</div>
-          <div style="color:#9ecbff;white-space:pre-wrap;font-size:11px">${escapeHtml(selfCheck.lastPayload || '(无)')}</div>
+          ${selfCheck.events.length === 0 ? '<div style="color:#ff7b72">（还没有注册到事件）</div>' : selfCheck.events.slice(0, lineLimit).map((e) => `<div>· ${escapeHtml(e.event)}：${e.count} 次</div>`).join('')}
+          ${showProbe ? `<div style="margin-top:4px">最近一次事件收到：</div>
+          <div style="color:#9ecbff;white-space:pre-wrap;font-size:11px">${escapeHtml(selfCheck.lastPayload || '(无)')}</div>` : ''}
         </div>
       </div>`
     : '';

@@ -173,6 +173,26 @@ describe('runCleansingSession — 失败必须抛错（调用方放行原输入�
     ).rejects.toMatchObject({ name: 'CleanseError', generateRawSource: 'missing' });
   });
 
+  it('advantageRule 兜底不覆盖判定（Linger 裁定：判定优先）', async () => {
+    // 判定给出 advantage → 即使配置默认是 disadvantage，也必须用判定的 advantage
+    const json = JSON.stringify({
+      actionDescription: '偷袭',
+      expressionType: 'uncertain',
+      targetDC: 10,
+      advantageState: 'advantage',
+      forcedOutcome: 'none',
+      cleansedText: '我偷偷靠近偷袭',
+    });
+    const th = thWithGenerateRaw(json);
+    const outcome = await runCleansingSession(th, '偷袭', {
+      difficulty: 1,
+      targetDC: 12,
+      defaultAdvantageState: 'disadvantage', // 配置默认
+    });
+    // 判定优先：advantage 保留（2d20 取高），配置默认不生效
+    expect(outcome.request.advantageState).toBe('advantage');
+  });
+
   it('注入 d20Rules 生效：nat20=normal 时确定性表达不再判 nat20', async () => {
     const json = JSON.stringify({
       actionDescription: '拿起杯子',

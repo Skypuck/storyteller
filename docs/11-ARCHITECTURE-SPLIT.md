@@ -359,46 +359,59 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 ### 13.1 参数表（**已对齐 `src/config/settings.ts` 实际实现**，2026-12-05 复核）
 
 > **统一口径（Linger 定义）**：「用户可调项」= `SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 **1 项**（3 个子值归一个 UI 分组）。
-> **当前准数：24 项**（`SETTINGS_FIELD_META` 实测 24 条；`StorytellerConfigSchema` 也 24 个字段，一一对应）。
-> **接入状态实测**：仅 **3 项已接入调用点**（`writeBack.prefixLen` / `idempotency.cacheMax` / `probe.previewChars`，均在 `interceptor.ts`）；**21 项已在 schema/默认值但尚未接入业务流程**（S5 提炼 Orchestrator 时统一接）。
+> **总项数：24 项**（`SETTINGS_FIELD_META` 实测 24 条；`StorytellerConfigSchema` 也 24 个字段，一一对应）。
+> **接入状态实测（2026-12-05 S4.5 收口后）：已接入 11/24，实质生效 10/24。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：已接 = `cleanse.timeoutMs` / `difficulty.level` / `difficulty.targetDC` / `d20.nat20` / `d20.nat1` / `d20.leisureImmuneNat1` / `d20.advantageRule` / `writeBack.prefixLen` / `idempotency.cacheMax` / `probe.previewChars` / `selfCheck.previewChars`；未接 13 项见 B 表。
+> ⚠️ `d20.advantageRule` **已传入 d20 但未参与判定逻辑**（`rollD20` 里只用了 nat20/nat1/leisureImmuneNat1，advantageRule 仅在 `D20Rules` 类型/默认值里）→ 语义待 S5 落实（见下方裁定）。
 
-#### A. 已接入调用点（3 项）
+#### A. 已接入调用点（11 项）
 
-| 参数名 | 默认 | 范围 | 用途 | 接入点 | 计划接入步骤 |
-|---|---|---|---|---|---|
-| `writeBack.prefixLen` | 10 | 3–50 | 写回定位前缀长度（**已合并原两处 `WRITE_BACK_PREFIX_LEN`**） | interceptor.ts | ✅ 已接（现状） |
-| `idempotency.cacheMax` | 20 | 4–200 | 幂等缓存上限（防无限增长） | interceptor.ts | ✅ 已接（现状） |
-| `probe.previewChars` | 20 | 5–200 | 探针 preview 截断字数 | interceptor.ts | ✅ 已接（现状） |
+| 参数名 | 默认 | 范围 | 接入点 | 接入步骤 |
+|---|---|---|---|---|
+| `cleanse.timeoutMs` | 15000 | 3000–60000 | cleanse-session.ts / main.ts（`runCleansingSession` 运行时读，改配置即生效） | ✅ S4.5 已接 |
+| `difficulty.level` | 1 | 0–2 | main.ts（`configPort.get`） | ✅ 已接 |
+| `difficulty.targetDC` | 12 | 1–20 | main.ts（`configPort.get`） | ✅ 已接 |
+| `d20.nat20` | crit_success | enum | main.ts → `d20Rules` → `rollD20` | ✅ 已接（生效） |
+| `d20.nat1` | crit_fail | enum | 同上 | ✅ 已接（生效） |
+| `d20.leisureImmuneNat1` | true | boolean | 同上 | ✅ 已接（生效） |
+| **`d20.advantageRule`** | normal | enum | main.ts → `d20Rules`（**已传入但 d20 内部尚未消费**） | ⚠️ **未生效** + 语义待定（见下方裁定） |
+| `writeBack.prefixLen` | 10 | 3–50 | interceptor.ts | ✅ 已接 |
+| `idempotency.cacheMax` | 20 | 4–200 | interceptor.ts | ✅ 已接 |
+| `probe.previewChars` | 20 | 5–200 | interceptor.ts | ✅ 已接 |
+| `selfCheck.previewChars` | 40 | 5–200 | main.ts / overlay.ts | ✅ 已接 |
 
-#### B. 已入 schema 但**尚未接入**调用点（21 项）
+> **计数说明**：按「代码里真的读了配置」计 = **11 项**（含 `d20.advantageRule`，但它只传不用，实质生效的是 10 项）。此前「3 项」「8 项」的数字均为 S4.5 前的旧值，作废。
 
-> 接入步骤：**`cleanse.timeoutMs` → S4.5**（必须，否则 C5「改参数生效」不成立；需补「注入不同 timeout → 实际窗口随之变化」单测）；**其余 20 项 → S5**（提炼 Orchestrator 时统一接，编排器正是读这些参数的地方，提前接会造成重复改）。
+#### B. 已入 schema 但**尚未接入**调用点（13 项）
+
+> 接入步骤：**S5 提炼 Orchestrator 时统一接**（编排器正是读这些参数的地方）。
 
 | 参数名 | 默认 | 类型/范围 | 用途 | 计划接入步骤 |
 |---|---|---|---|---|
-| `cleanse.timeoutMs` | 15000 | number 3000–60000 | 清洗超时；超时放行原输入（R2） | **S4.5**（必须） |
 | `cleanse.enabled` | true | boolean | 是否启用清洗（false = 完全直通） | S5 |
 | `cleanse.model` | main | enum main\|light\|custom | 清洗模型 | S5 |
 | `cleanse.temperature` | null | number? 0–2 | 会话温度（null = 宿主默认） | S5 |
 | `cleanse.maxChatHistory` | 0 | number 0–50 \| 'all' | 携带历史条数（0 = 不带） | S5 |
 | `cleanse.failureStrategy` | passthrough | enum passthrough\|fallback | 失败降级策略（默认 R2） | S5 |
-| `difficulty.level` | 1 | number 0–2 | 当前难度档位 | S5 |
-| `difficulty.targetDC` | 12 | number 1–20 | 目标 DC 基准值 | S5 |
 | `difficulty.dcByLevel` | `{casual:10, standard:12, ironman:15}` | object（**算 1 项**） | 各档默认 DC | S5 |
-| `d20.advantageRule` | normal | enum normal\|advantage\|disadvantage | 优/劣势默认修正 | S5 |
-| `d20.nat20` | crit_success | enum crit_success\|normal | 自然 20 规则 | S5 |
-| `d20.nat1` | crit_fail | enum crit_fail\|normal | 自然 1 规则 | S5 |
-| `d20.leisureImmuneNat1` | true | boolean | 休闲档免疫自然 1 大失败 | S5 |
 | `writeBack.enabled` | true | boolean | 是否写回提示词 | S5 |
 | `intercept.scope` | all | enum all\|nonTrivial | 拦截范围（全拦 / 只拦有难度） | S5 |
 | `selfCheck.show` | true | boolean | 自检区是否显示 | S5 |
 | `selfCheck.lineLimit` | 6 | number 3–20 | 自检行数上限（防膨胀） | S5 |
 | `selfCheck.showProbe` | false | boolean | 是否显示探针明细 | S5 |
-| `selfCheck.previewChars` | 40 | number 5–200 | 自检区文本截断 | S5 |
 | `dice.dcMin` | 1 | number 1–20 | DC 合法范围下界（单一源） | S5 |
 | `dice.dcMax` | 20 | number 1–20 | DC 合法范围上界（单一源） | S5 |
 
-**合计 24 项**（A3 + B21）。接入进度：**现状已接 3 项 → S4.5 后 4 项 → S5 后 24 项全接**。另有 `DC_RANGE = Object.freeze({min:1,max:20})` 作为代码级常量源（schema 内部引用，不作为 UI 可调项单列）。
+**合计 24 项**（A11 + B13）。接入进度：**S5 完成后 24/24 全部接入**（`advantageRule` 于 S5 补上「判定缺失才兜底」分支，现已实质生效；判定优先语义见 docs/02 §4.1）。
+
+#### ⚠️ `d20.advantageRule` 语义优先级（Linger 裁定，S5 前置约束）
+
+**判定产出优先，配置项只在判定缺失时兜底。**
+- 本轮实际优劣势由 `DiceRequest.advantageState`（清洗判定产出）承载时，**一律以它为准**；
+- `d20.advantageRule` **仅在判定没有给出有效值时才作为默认兜底**；
+- 配置默认值**绝不覆盖**判定产出结果。
+
+理由：核心价值是「清洗判定 → 掷骰」，配置默认值若能吃掉判定，等于掷骰白算、链路失去意义。
+**当前状态**：`rollD20` 尚未消费 `advantageRule`（只用 `request.advantageState`），**天然已符合「判定优先」**；S5 接入时只需加「`advantageState` 缺失时回退到 `advantageRule`」的兜底分支，**不得反转优先级**。此规则需同步写入 `docs/02`（Reviewer S5 核）。另有 `DC_RANGE = Object.freeze({min:1,max:20})` 作为代码级常量源（schema 内部引用，不作为 UI 可调项单列）。
 
 #### 两点关键提醒（Reviewer 提出，写作硬约束）
 
@@ -458,10 +471,13 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 调整后：S1 → S2 → S3 → S4 → **S4.5（配置层）** → S5（提炼编排，用配置层） → S6 → S7 → S8。
 
 **S4.5 验收点**：
-- `grep` 无魔数（15000 / 12 / 0–2 档位字面量等只出现在 `config/schema.ts`）；
+- `grep` 无魔数（15000 / 12 / 0–2 档位字面量等只出现在 `config/settings.ts`）；
 - `listFields()` 能列出全部 **24 项**参数（口径：`SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 1 项）；
+- **`cleanse.timeoutMs` 已接入 `runCleansingSession`**（否则「改参数生效」不成立）+ 补一个「注入不同 timeout → 实际窗口随之变化」的单测；
 - 单测：`set()` 非法值被拒、合法值生效、`subscribe` 被触发；
 - 现有 R1/R2 仍绿。
+
+> **其余 13 项**（`cleanse.enabled/model/temperature/maxChatHistory/failureStrategy` / `difficulty.dcByLevel` / `writeBack.enabled` / `intercept.scope` / `selfCheck.show/lineLimit/showProbe` / `dice.dcMin/Max`）**接入状态不在 S4.5 阻塞项内**，留到 **S5** 核（编排器正是读这些参数的地方，提前接会重复改）。接入进度：**现状 11/24（实质生效 10/24）→ S5 后 24/24**。
 
 ---
 
@@ -470,4 +486,5 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 拆成 **7 个部件 + 1 个编排**：事件通道、输入捕获、清洗会话、判定解析、掷骰、写回、UI 各管一件事，4 个能纯函数化单独测试，3 个必须连着酒馆跑。任一部件坏了或要换实现，只动它自己、其余不动，且任何失败都直推原输入不卡人。迁移分 8 步，先动零风险的纯函数，最后换组合根，每步都跑测试 + 可回退。
 
 **S1-S4 一句话复核**：S1 七个 Port 接口 + 依赖注入，部件间只走契约；S2 拆分后 main.ts 只剩装配、每个文件单一职责（有禁止清单）；S3 四部件纯函数零依赖（import 断言可验证）；S4 四约束逐条见 §六，时序乙的 promise 链路见 §十（监听器 `return` 编排 promise，永不 reject）。R1/R2 保障见 §十一。
+
 

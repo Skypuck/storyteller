@@ -48,6 +48,7 @@ export interface GenerateRawConfigLike {
   max_chat_history?: 'all' | number;
   ordered_prompts?: Array<string | { role: 'system' | 'user' | 'assistant'; content: string }>;
   custom_api?: Record<string, unknown>;
+  temperature?: number;
 }
 
 /** 扩展的助手能力：清洗会话需要 generateRaw（与基础接口同一形参类型，调用处再窄化）。 */
@@ -64,6 +65,12 @@ export interface CleanseSessionOptions {
   timeoutMs?: number;
   /** 裁决规则（由调用方从配置 `d20.*` 传入；不传则用 DEFAULT_D20_RULES）。 */
   d20Rules?: D20Rules;
+  /** 清洗会话携带的历史条数（配置 `cleanse.maxChatHistory`；0 = 不带）。 */
+  maxChatHistory?: number | 'all';
+  /** 会话温度（配置 `cleanse.temperature`；null/undefined = 跟模型默认）。 */
+  temperature?: number | null;
+  /** 优劣势默认修正（配置 `d20.advantageRule`）：**仅当判定未给出有效值时兜底**（判定优先）。 */
+  defaultAdvantageState?: 'normal' | 'advantage' | 'disadvantage';
 }
 
 /** 清洗会话产出：判定 + 请求 + 掷骰结果 + 写回文本。 */
@@ -148,13 +155,18 @@ export async function runCleansingSession(
     user_input: buildCleanseUserPrompt(rawInput),
     should_silence: true,
     should_stream: false,
-    max_chat_history: 0,
+    // 配置 cleanse.maxChatHistory（默认 0 = 不带历史，速度优先）
+    max_chat_history: options.maxChatHistory ?? 0,
     ordered_prompts: [
       { role: 'system', content: CLEANSE_SYSTEM_PROMPT },
       { role: 'user', content: buildCleanseUserPrompt(rawInput) },
     ],
   };
   if (options.customApi) config.custom_api = options.customApi;
+  // 配置 cleanse.temperature（null/undefined = 跟模型默认，不传）
+  if (typeof options.temperature === 'number') {
+    config.temperature = options.temperature;
+  }
 
   const timeoutMs = options.timeoutMs ?? CLEANSE_TIMEOUT_MS;
   let raw: unknown;
@@ -180,11 +192,18 @@ export async function runCleansingSession(
   }
 
   // 喂给掷骰器（owner 拍板 ②：清洗结果必须能直接进 D20）。
-  // 难度以全局设置为准（保证 UI 设置生效），其余来自清洗判定。
+  // **Linger 裁定（S5）**：判定产出优先 —— advantageState 以清洗判定为准；
+  // 只有当判定没有给出有效值时才用配置 `d20.advantageRule` 兜底（配置绝不覆盖判定）。
+  const judgedAdvantage =
+    judgment.advantageState === 'normal' ||
+    judgment.advantageState === 'advantage' ||
+    judgment.advantageState === 'disadvantage'
+      ? judgment.advantageState
+      : (options.defaultAdvantageState ?? 'normal');
   const request: DiceRequest = {
     difficulty: options.difficulty,
     targetDC: judgment.targetDC,
-    advantageState: judgment.advantageState,
+    advantageState: judgedAdvantage,
     forcedOutcome: judgment.forcedOutcome,
     expressionType: judgment.expressionType,
   };

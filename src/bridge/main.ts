@@ -24,6 +24,9 @@ import { installPromptInterceptors, PromptInterceptHandle, type ConfigReader } f
 import { createConfigPort } from '../config/settings';
 import { EVENTS } from './events';
 import { createEventSourceChannel } from './channel-eventsource';
+import { createOrchestrator } from './orchestrator';
+import { createInputSource, describeSource } from './input-source';
+import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
 
 /**
  * ============================================================================
@@ -149,6 +152,10 @@ export function startStorytellerBridge(
   let cleanseStatus: CleanseStatus = { ok: null, chars: 0, rollLabel: '' };
   let lastCleansedInput: string | null = null;
   let lastEntry: FloorEntryData | null = null;
+  /** S5：cleanse 步暂存的完整结果（adjudicate 步取用；行为等价重构）。 */
+  let pendingOutcome: Awaited<ReturnType<typeof runCleansingSession>> | null = null;
+  /** 配置 `cleanse.model` = light/custom 时使用的自定义 api（未配置则为 undefined → 退回主连接）。 */
+  let cleanseCustomApi: Record<string, unknown> | undefined;
 
   // —— 设置浮窗 ——
   let settingsVisible = false;
@@ -221,11 +228,21 @@ export function startStorytellerBridge(
       cleanseStatus,
       selfCheck,
       readConfig('selfCheck.previewChars'),
+      readConfig('selfCheck.show'),
+      readConfig('selfCheck.lineLimit'),
+      readConfig('selfCheck.showProbe'),
     );
   };
 
   function handleDifficultyChange(difficulty: 0 | 1 | 2, targetDC: number): void {
-    const dc = Number.isFinite(targetDC) ? Math.min(20, Math.max(1, Math.round(targetDC))) : 12;
+    // 难度/DC 也回写配置层（单一真相源；UI 改与配置改同一路径）
+    const dcMin = readConfig('dice.dcMin');
+    const dcMax = readConfig('dice.dcMax');
+    // 未显式给 DC 时用该档位配置的默认 DC（difficulty.dcByLevel）
+    const byLevel = readConfig('difficulty.dcByLevel');
+    const levelDC = difficulty === 0 ? byLevel.casual : difficulty === 2 ? byLevel.ironman : byLevel.standard;
+    const dc = Number.isFinite(targetDC) ? Math.min(dcMax, Math.max(dcMin, Math.round(targetDC))) : levelDC;
+    configPort.set({ 'difficulty.level': difficulty, 'difficulty.targetDC': dc });
     liveConfig.difficulty = difficulty;
     liveConfig.targetDC = dc;
     settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]} / DC ${dc}（下次清洗生效）`;
@@ -276,6 +293,9 @@ export function startStorytellerBridge(
           leisureImmuneNat1: readConfig('d20.leisureImmuneNat1'),
           advantageRule: readConfig('d20.advantageRule'),
         },
+        maxChatHistory: readConfig('cleanse.maxChatHistory'),
+        temperature: readConfig('cleanse.temperature'),
+        defaultAdvantageState: readConfig('d20.advantageRule'),
       });
       lastCleansedInput = outcome.writeBackText;
       setStateMachine('已改写');
@@ -314,8 +334,7 @@ export function startStorytellerBridge(
       if (err instanceof CleanseError) {
         selfCheck = { ...selfCheck, generateRawSource: err.generateRawSource };
       }
-      cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };
-      renderOverlayNow('error', null, '清洗失败，已放行原输入');
+      cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };      renderOverlayNow('error', null, '清洗失败，已放行原输入');
       console.warn('[Storyteller] 清洗失败，放行原输入:', String(err));
 
       lastEntry = {
@@ -332,6 +351,82 @@ export function startStorytellerBridge(
       return { cleansed: false, rawInput, finalInput: rawInput, error: String(err), sourceEvent };
     }
   };
+
+  // —— S5（docs/11）：提炼编排器为独立部件，main 只做装配 ——
+  const orchestrator = createOrchestrator({
+    // P1 输入捕获（注入 getChatMessages，参数化便于后续替换）
+    capture: (anchorChatId) => {
+      const port = createInputSource((range, options) => th.getChatMessages(range, options));
+      const cap = port.capture(anchorChatId === null ? null : { chatId: anchorChatId, at: Date.now() });
+      return { text: cap.text, source: describeSource(cap, anchorChatId), messageId: cap.messageId };
+    },
+    // P2 清洗（内含 P3 解析 + P4 掷骰 + 组装，复用 runCleansingSession；超时/规则/模型从配置读）
+    cleanse: async (rawInput) => {
+      // 配置：清洗模型（light/custom 需 customApi 提供；未提供则退回主连接）
+      const modelSel = readConfig('cleanse.model');
+      const customApi = modelSel !== 'main' ? cleanseCustomApi : undefined;
+      const outcome = await runCleansingSession(th, rawInput, {
+        difficulty: liveConfig.difficulty,
+        targetDC: liveConfig.targetDC,
+        ...(customApi ? { customApi } : {}),
+        timeoutMs: readConfig('cleanse.timeoutMs'),
+        d20Rules: {
+          nat20: readConfig('d20.nat20'),
+          nat1: readConfig('d20.nat1'),
+          leisureImmuneNat1: readConfig('d20.leisureImmuneNat1'),
+          advantageRule: readConfig('d20.advantageRule'),
+        },
+        maxChatHistory: readConfig('cleanse.maxChatHistory'),
+        temperature: readConfig('cleanse.temperature'),
+        defaultAdvantageState: readConfig('d20.advantageRule'),
+      });
+      // 把完整结果暂存，供 adjudicate 取用（行为等价重构：不拆散 runCleansingSession）
+      pendingOutcome = outcome;
+      return { rawText: '', generateRawSource: outcome.generateRawSource };
+    },
+    adjudicate: () => {
+      const o = pendingOutcome;
+      if (!o) throw new Error('清洗结果缺失');
+      pendingOutcome = null;
+      lastCleansedInput = o.writeBackText;
+      selfCheck = { ...selfCheck, generateRawSource: o.generateRawSource };
+      cleanseStatus = {
+        ok: true,
+        chars: o.writeBackText.length,
+        rollLabel: `掷 ${o.diceResult.finalRoll}/DC ${o.request.targetDC} · ${o.diceResult.success ? '成功' : '失败'}`,
+      };
+      return {
+        writeBackText: o.writeBackText,
+        rollLabel: cleanseStatus.rollLabel,
+        judgment: o.judgment,
+        diceResult: o.diceResult,
+      };
+    },
+    // P5 写回（纯函数端口）
+    writeBack: (chat, rawInput, text) =>
+      writeBackPort(chat as SendingMessageLike[], rawInput, text, readConfig('writeBack.prefixLen')),
+    config: (key) => readConfig(key as Parameters<typeof readConfig>[0]),
+    onState: (state) => {
+      // P6 旁路：状态变化 → 自检区/浮层（UI 异常不影响主链）
+      if (state.readInput !== undefined) {
+        selfCheck = { ...selfCheck, lastReadInput: state.readInput, lastReadSource: state.readSource ?? '' };
+      }
+      if (state.writeBack !== undefined) selfCheck = { ...selfCheck, lastWriteBack: state.writeBack };
+      if (state.generateRawSource) selfCheck = { ...selfCheck, generateRawSource: state.generateRawSource };
+      if (state.phase === 'cleansing') {
+        setStateMachine('已触发，待清洗');
+        renderOverlayNow('cleansing', '独立会话清洗中…', '独立会话清洗中…');
+      } else if (state.phase === 'done') {
+        setStateMachine('已改写');
+        renderOverlayNow('done', null, '清洗完成，已交给主模型');
+      } else if (state.phase === 'failed') {
+        setStateMachine('失败');
+        cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };
+        renderOverlayNow('error', null, '清洗失败，已放行原输入');
+      }
+    },
+    log: (m) => console.debug(m),
+  });
 
   // —— 安装事件拦截（最终定案 ADR-020：ST 扩展主窗口 + eventSource 收事件；时序乙：await 清洗）——
   const channel = createEventSourceChannel();
@@ -357,6 +452,7 @@ export function startStorytellerBridge(
       }
     },
     readConfig,
+    orchestrator,
   );
 
   // 事件源写进自检区（docs/09 §5.3：并入第一行；区分「注册失败」与「注册成功但不触发」）。
@@ -406,3 +502,4 @@ export function startStorytellerBridge(
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   ensureBridgeStarted();
 }
+

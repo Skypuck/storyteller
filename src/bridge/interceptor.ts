@@ -119,6 +119,12 @@ export function installPromptInterceptors(
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
   config: ConfigReader = defaultConfigReader,
+  /** S5（docs/11）：可选编排器。传入时 PROMPT_READY 交给它（P0 只转发，不自己洗）；
+   * 不传时退回内置清洗逻辑（向后兼容/测试）。 */
+  orchestrator?: {
+    setAnchor(chatId: number): void;
+    handlePromptReady(payload: { chat: unknown[]; dryRun: boolean }): Promise<void>;
+  },
 ): PromptInterceptHandle {
   const records: ProbeRecord[] = [];
   const attached: string[] = [];
@@ -312,6 +318,8 @@ export function installPromptInterceptors(
     // docs/08：MESSAGE_SENT 回调参数 = chat_id（消息在 chat 数组的下标，最可靠锚点）；
     // 生成前事件用它从 chat 数组精确取这条玩家原话。
     lastSentChatId = id ?? -1;
+    // S5：有编排器时同步告知锚点（P0 只转发，编排器自己管捕获）。
+    if (orchestrator) orchestrator.setAnchor(lastSentChatId);
     record(
       EVENTS.MESSAGE_SENT,
       id !== null
@@ -327,6 +335,11 @@ export function installPromptInterceptors(
     (payload) => {
       const data = payload as { chat?: unknown; dryRun?: boolean } | null;
       if (!data || data.dryRun) return;
+      // S5：有编排器则交给它（P0 只转发；**必须 return promise**，时序乙）；
+      // 否则退回内置逻辑（向后兼容）。
+      if (orchestrator) {
+        return orchestrator.handlePromptReady({ chat: data.chat as unknown[], dryRun: false });
+      }
       return cleanseMessageArray(data.chat, EVENTS.CHAT_COMPLETION_PROMPT_READY);
     },
     { preferLast: true },

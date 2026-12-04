@@ -115,7 +115,8 @@ export function installPromptInterceptors(
       options?: { role?: 'system' | 'assistant' | 'user'; hide_state?: 'all' | 'hidden' | 'unhidden' },
     ) => Array<{ message_id: number; name?: string; role?: string; is_hidden?: boolean; message: string }>;
   },
-  handler: CleanseHandler,
+  /** 清洗处理器。传了 orchestrator 时可省略（P0 只转发给编排器，不会用到它）。 */
+  handler: CleanseHandler | null,
   log: (msg: string) => void = () => undefined,
   onProbe?: ProbeListener,
   config: ConfigReader = defaultConfigReader,
@@ -267,6 +268,10 @@ export function installPromptInterceptors(
 
       inFlight = true;
       try {
+        if (!handler) {
+          record(eventName, '无清洗处理器（未注入 orchestrator 也未提供 handler），直通');
+          return;
+        }
         const outcome = await handler(raw, eventName);
         if (outcome.cleansed && outcome.finalInput && outcome.finalInput !== raw) {
           // 写回定位（docs/08 B）：不能用内容全等（chat 原始 mes 会经用户正则、文件内容、

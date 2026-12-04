@@ -1,7 +1,6 @@
 import { defaultEngineContext } from '../kernel/types';
 import { EngineKernel } from '../kernel/EngineKernel';
 import { createD20AdjudicatorPlugin } from '../plugins/d20-adjudicator';
-import { CleansingSession, CleansingSessionOptions } from '../pipeline/session';
 import { CleansedJudgment } from '../pipeline/types';
 import { DiceResult } from '../kernel/types';
 import { buildDifficultyEntry, buildStatusEntry } from '../visuals/entries';
@@ -137,7 +136,6 @@ export function startStorytellerBridge(
     return;
   }
 
-  void createEngine(config);
 
   // —— 配置层（S4.5）：唯一参数源；面板直接调 configPort.set() 即生效 ——
   // R4.3 持久化：localStorage，键名 storyteller.config（刷新后保持）
@@ -274,107 +272,9 @@ export function startStorytellerBridge(
     );
   });
 
-  // —— 可视化会话（仅驱动浮层步骤文案）——
-  const vizSessionOptions: CleansingSessionOptions = {
-    difficulty: liveConfig.difficulty,
-    targetDC: liveConfig.targetDC,
-    difficultyLabel: DIFFICULTY_LABELS[liveConfig.difficulty],
-    extractor: {
-      id: 'viz-only',
-      extract: () => ({
-        expressionType: 'uncertain' as const,
-        targetDC: liveConfig.targetDC,
-        advantageState: 'normal' as const,
-        forcedOutcome: 'none' as const,
-      }),
-    },
-  };
-  const vizSession = new CleansingSession(vizSessionOptions);
-
   // —— 拦截探针句柄（延后赋值）——
   let intercept: PromptInterceptHandle | null = null;
 
-  /** 清洗处理器：独立会话 → 判定 → 掷骰 → 写回文本。失败放行原输入。 */
-  /**
-   * 【兼容路径】仅当 Orchestrator 缺失时使用（S5 后 interceptor 有 orchestrator 就优先走它）。
-   * 主链已在 orchestrator.ts；本函数不再参与实际运行，保留仅供未注入 orchestrator 的旧路径/测试。
-   * 注意：它里面的 mountFloorEntry / lastEntry 均为兼容遗留，**新逻辑请改 orchestrator.onState**。
-   */
-  const cleanseHandler = async (rawInput: string, sourceEvent: string) => {
-    cleanseStatus = { ok: null, chars: 0, rollLabel: '' };
-    renderOverlayNow('cleansing', '独立会话清洗中…', '独立会话清洗中…');
-    vizSession.start(rawInput);
-
-    try {
-      const outcome = await runCleansingSession(th, rawInput, {
-        difficulty: liveConfig.difficulty,
-        targetDC: liveConfig.targetDC,
-        // 运行时从配置读（否则 CLEANSE_TIMEOUT_MS 是模块加载时固化的常量，改配置不生效）
-        timeoutMs: readConfig('cleanse.timeoutMs'),
-        // 裁决规则也从配置读（否则 d20.* 改了不生效）
-        d20Rules: {
-          nat20: readConfig('d20.nat20'),
-          nat1: readConfig('d20.nat1'),
-          leisureImmuneNat1: readConfig('d20.leisureImmuneNat1'),
-        },
-        maxChatHistory: readConfig('cleanse.maxChatHistory'),
-        temperature: readConfig('cleanse.temperature'),
-        defaultAdvantageState: readConfig('d20.advantageRule'),
-      });
-      lastCleansedInput = outcome.writeBackText;
-      setStateMachine('已改写');
-      // generateRaw 来源写进自检（TavernHelper 成员 / 全局 / 缺失）
-      selfCheck = { ...selfCheck, generateRawSource: outcome.generateRawSource };
-      cleanseStatus = {
-        ok: true,
-        chars: outcome.writeBackText.length,
-        rollLabel: `掷 ${outcome.diceResult.finalRoll}/DC ${outcome.request.targetDC} · ${outcome.diceResult.success ? '成功' : '失败'}`,
-      };
-      renderOverlayNow('done', null, '清洗完成，已交给主模型');
-
-      // 楼层式条目（先记数据，楼层出现后再挂；同时立即尝试挂聊天区）
-      const diagLines = [
-        `命中事件: ${sourceEvent}`,
-        `已挂事件: ${intercept?.attachedEvents().join(', ') ?? '(未安装)'}`,
-        `探针: ${intercept?.probe().slice(-3).map((r) => r.event).join(' → ') || '(无)'}`,
-      ].join('\n');
-      lastEntry = {
-        messageId: null,
-        rawInput,
-        cleansedText: outcome.judgment.cleansedText,
-        judgment: outcome.judgment,
-        diceResult: outcome.diceResult,
-        writeBackText: outcome.writeBackText,
-        cleansed: true,
-        diag: diagLines,
-      };
-      mountFloorEntry(th, lastEntry);
-
-      console.debug('[Storyteller] 清洗完成 →', cleanseStatus.rollLabel, `(${cleanseStatus.chars} 字)`);
-      return { cleansed: true, rawInput, finalInput: outcome.writeBackText, sourceEvent };
-    } catch (err) {
-      setStateMachine('失败');
-      // 失败也回填 generateRaw 来源（owner 最需要看到「找不到 generateRaw」）
-      if (err instanceof CleanseError) {
-        selfCheck = { ...selfCheck, generateRawSource: err.generateRawSource };
-      }
-      cleanseStatus = { ok: false, chars: 0, rollLabel: '清洗失败，已直通原输入' };      renderOverlayNow('error', null, '清洗失败，已放行原输入');
-      console.warn('[Storyteller] 清洗失败，放行原输入:', String(err));
-
-      lastEntry = {
-        messageId: null,
-        rawInput,
-        cleansedText: rawInput,
-        judgment: null,
-        diceResult: null,
-        writeBackText: rawInput,
-        cleansed: false,
-        diag: `失败: ${String(err)}\n命中事件: ${sourceEvent}`,
-      };
-      mountFloorEntry(th, lastEntry);
-      return { cleansed: false, rawInput, finalInput: rawInput, error: String(err), sourceEvent };
-    }
-  };
 
   // —— S5（docs/11）：提炼编排器为独立部件，main 只做装配 ——
   const orchestrator = createOrchestrator({
@@ -524,7 +424,7 @@ export function startStorytellerBridge(
   intercept = installPromptInterceptors(
     channel,
     th,
-    cleanseHandler,
+    null, // S5+：清洗主链已全部交给 orchestrator，不再需要内建 handler
     (m) => console.debug(m),
     (rec) => {      // 每次事件触发都更新计数与 payload 摘要（owner 发一句话后可见是否触发）。
       bumpEvent(rec.event, rec.detail);
@@ -698,5 +598,6 @@ export function startStorytellerBridge(
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   ensureBridgeStarted();
 }
+
 
 

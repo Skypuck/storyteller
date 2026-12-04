@@ -40,7 +40,7 @@ describe('hideOldFloors — 同步、不抛错、锚点豁免', () => {
     expect(setChatMessages).not.toHaveBeenCalled();
   });
 
-  it('旧楼层被隐藏、锚点不受影响', () => {
+  it('旧楼层被打 is_system 标记、锚点不受影响（形态 A：一次性批量）', () => {
     const setChatMessages = vi.fn();
     const host = {
       getChatMessages: () => msgs([0, 1, 2, 3, 4, 5, 6, 7]),
@@ -50,7 +50,8 @@ describe('hideOldFloors — 同步、不抛错、锚点豁免', () => {
     // keep 3 → cutoff = 7-3+1 = 5 → 藏 [0..4]
     expect(r.skipped).toBe(false);
     expect(setChatMessages).toHaveBeenCalledTimes(1);
-    const arg = setChatMessages.mock.calls[0][0] as Array<{ message_id: number }>;
+    const arg = setChatMessages.mock.calls[0][0] as Array<{ message_id: number; is_system?: boolean }>;
+    expect(arg.every((m) => m.is_system === true)).toBe(true);
     const ids = arg.map((m) => m.message_id);
     expect(ids).toEqual([0, 1, 2, 3, 4]);
     expect(ids).not.toContain(7);
@@ -80,14 +81,22 @@ describe('hideOldFloors — 同步、不抛错、锚点豁免', () => {
     expect(setChatMessages).not.toHaveBeenCalled();
   });
 
-  it('setChatMessages 抛错 → 不抛到调用方（R2）', () => {
+  it('setChatMessages 抛错 → 回退 /hide，不抛到调用方（R2）', () => {
+    const triggerSlash = vi.fn(() => Promise.resolve());
     const host = {
       getChatMessages: () => msgs([0, 1, 7]),
       setChatMessages: () => {
         throw new Error('写炸了');
       },
+      triggerSlash,
     };
-    expect(() => hideOldFloors(host, 7, 3)).not.toThrow();
+    let r: ReturnType<typeof hideOldFloors> | undefined;
+    expect(() => {
+      r = hideOldFloors(host, 7, 3);
+    }).not.toThrow();
+    expect(r!.skipped).toBe(false);
+    expect(r!.reason).toBe('slash-fallback');
+    expect(triggerSlash).toHaveBeenCalledTimes(2);
   });
 
   it('triggerSlash 存在时逐楼尝试且不等结果（fire-and-forget）', () => {

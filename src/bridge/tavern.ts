@@ -35,9 +35,9 @@ export interface TavernHelperLike {
     range: unknown,
     options?: GetChatMessagesOptions,
   ) => ChatMessageLike[];
-  /** 写消息（R3 持久化用：把条目数据写进 message.extra.storyteller）。 */
+  /** 写消息（R3 持久化 + 上下文裁剪用：extra 跟随楼层；is_system 把楼层标为系统消息，组装提示词时过滤、界面仍可见）。 */
   readonly setChatMessages?: (
-    messages: Array<{ message_id: number; extra?: Record<string, unknown> }>,
+    messages: Array<{ message_id: number; is_hidden?: boolean; is_system?: boolean; extra?: Record<string, unknown> }>,
     options?: { refresh?: 'none' | 'affected' | 'all' },
   ) => void;
   readonly getLastMessageId: () => number;

@@ -2,9 +2,9 @@
  * ============================================================================
  * 上下文裁剪（旧楼层隐藏，仅对模型）— src/bridge/context-trim.ts
  * ----------------------------------------------------------------------------
- * 语义（owner 定案）：隐藏 = **只对主模型隐藏，用户界面仍看得到**。
- * 实现（Investigator 取证 docs/17）：
- *   首选酒馆 `/hide id-id` 逐楼隐藏（失败回退 `setChatMessages is_hidden`）。
+ * 语义（owner 定案 + Investigator 附节核实）：隐藏 = **藏提示词不藏界面**。
+ * 实现 = **is_system 标记**：打标后组装提示词时过滤、界面仍可见（仅头像置灰）；
+ * 参数为消息号或起止闭区间（与 /hide id-id 调用约定一致）。
  *
  * 约束（R1/R2/时序乙）：
  *   - 只在 MESSAGE_SENT 同步回调里调用（不进 await 链）；
@@ -20,7 +20,7 @@ export interface TrimHost {
     options?: { role?: string; hide_state?: string },
   ) => Array<{ message_id: number; role?: string; is_hidden?: boolean; message?: string }>;
   setChatMessages?: (
-    messages: Array<{ message_id: number; is_hidden?: boolean; extra?: Record<string, unknown> }>,
+    messages: Array<{ message_id: number; is_system?: boolean; extra?: Record<string, unknown> }>,
     options?: { refresh?: 'none' | 'affected' | 'all' },
   ) => void;
   triggerSlash?: (command: string) => unknown;
@@ -58,8 +58,8 @@ export function computeHideTargets(
 
 /**
  * 隐藏过远旧楼层（同步、无 await）。永不抛错。
- * 顺序：先逐楼试 `/hide id-id`（fire-and-forget，不等结果），
- * 再一次性 `setChatMessages(is_hidden)` 兜底。任一步失败都继续/跳过。
+ * 形态 A（默认）：一次性 `setChatMessages(is_system)` 批量打标（改动最小）；
+ * 失败回退逐楼 `/hide id-id`（fire-and-forget，不等结果）。任一步失败都继续/跳过。
  */
 export function hideOldFloors(
   host: TrimHost | null | undefined,
@@ -101,7 +101,19 @@ export function hideOldFloors(
   }
 
   let attempted = 0;
-  // 2) 首选 /hide（fire-and-forget，不进 await 链）
+  // 首选：一次性 setChatMessages 打 is_system 标记（形态 A；refresh:'none' 不打断渲染）
+  if (typeof host.setChatMessages === 'function') {
+    try {
+      host.setChatMessages(
+        targets.map((id) => ({ message_id: id, is_system: true })),
+        { refresh: 'none' },
+      );
+      return { attempted: targets.length, hidden: targets.length, skipped: false, reason: 'ok' };
+    } catch {
+      // 打标失败 → 回退逐楼 /hide（fire-and-forget）
+    }
+  }
+  // 回退：逐楼 /hide（fire-and-forget，不等结果）
   if (typeof host.triggerSlash === 'function') {
     for (const id of targets) {
       try {
@@ -114,27 +126,9 @@ export function hideOldFloors(
         /* 单条失败继续下一条 */
       }
     }
-  }
-  // 3) 兜底 setChatMessages is_hidden（批量一次，refresh:'none' 不打断渲染）
-  if (typeof host.setChatMessages === 'function') {
-    try {
-      host.setChatMessages(
-        targets.map((id) => ({ message_id: id, is_hidden: true })),
-        { refresh: 'none' },
-      );
-      return { attempted: targets.length, hidden: targets.length, skipped: false, reason: 'ok' };
-    } catch {
-      // 兜底也失败：/hide 已尽力 fire-and-forget，按 attempted 计
-      return {
-        attempted,
-        hidden: 0,
-        skipped: true,
-        reason: 'set-failed',
-      };
+    if (attempted > 0) {
+      return { attempted, hidden: attempted, skipped: false, reason: 'slash-fallback' };
     }
   }
-  if (attempted > 0) {
-    return { attempted, hidden: attempted, skipped: false, reason: 'slash-only' };
-  }
-  return { attempted: 0, hidden: 0, skipped: true, reason: 'no-hide-api' };
+  return { attempted, hidden: 0, skipped: true, reason: 'no-hide-api' };
 }

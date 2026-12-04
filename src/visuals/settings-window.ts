@@ -73,17 +73,8 @@ export const PANEL_FIELDS: readonly PanelField[] = [
   { key: 'selfCheck.showProbe', label: '显示探针明细', kind: 'toggle', hint: '最近一次事件的原始内容（排查用）' },
 ];
 
-/** 难度三档的 DC 子字段（与 difficulty.dcByLevel 对应）。 */
-export interface DcField {
-  key: 'casual' | 'standard' | 'ironman';
-  label: string;
-}
-
-export const DC_FIELDS: readonly DcField[] = [
-  { key: 'casual', label: '休闲' },
-  { key: 'standard', label: '标准' },
-  { key: 'ironman', label: '铁人' },
-];
+/** 面板项数说明：面板显式展示的项（PANEL_FIELDS + 难度档位）。
+ * 注：`difficulty.dcByLevel` 已标 hidden（owner 2026-12-05 拍板：当前不参与掷骰，面板移除），配置保留。 */
 
 const WINDOW_STYLE = `
   position: fixed; bottom: 12px; right: 12px; z-index: 10000;
@@ -195,23 +186,11 @@ export function renderSettingsWindow(
   ]
     .map((o) => `<option value="${o.v}" ${o.v === difficultyLevel ? 'selected' : ''}>${o.t}</option>`)
     .join('');
-  const dcByLevel = config.get('difficulty.dcByLevel');
-  const dcRows = DC_FIELDS.map(
-    (f) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
-        <span style="color:#cfd6e6;font-size:12px;min-width:48px">${escapeHtml(f.label)}</span>
-        <input type="number" data-st-dc="${f.key}" value="${dcByLevel[f.key]}" min="1" max="20"
-               style="width:80px;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:3px" />
-      </div>
-      <div data-st-dc-error="${f.key}" style="color:#ff7b72;font-size:11px;text-align:right;display:none"></div>`,
-  ).join('');
-
   const difficultyBlock = `
     <div style="padding:6px 0;border-bottom:1px solid #2c3242">
-      <div>难度档位与各档目标值</div>
-      <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">不同难度下的目标值，数字越大越难（1–20）</div>
+      <div>难度档位</div>
+      <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">档位影响优劣势与自然 1/20 规则；每轮的目标 DC 由清洗判定给出</div>
       <select data-st-difficulty style="width:100%;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px">${levelOptions}</select>
-      ${dcRows}
     </div>`;
 
   container.innerHTML = `
@@ -317,41 +296,6 @@ export function renderSettingsWindow(
       setStatus(r.ok ? '已更新：难度档位' : `未能修改：${r.errors.join('；')}`);
     });
   }
-
-  // 各档 DC（同样：边输边校验 + 就地提示）
-  container.querySelectorAll<HTMLInputElement>('[data-st-dc]').forEach((input) => {
-    const sub = input.getAttribute('data-st-dc') as 'casual' | 'standard' | 'ironman';
-    const label = sub === 'casual' ? '休闲' : sub === 'standard' ? '标准' : '铁人';
-    const errEl = container.querySelector<HTMLElement>(`[data-st-dc-error="${sub}"]`);
-    const showError = (msg: string | null): void => {
-      if (errEl) {
-        errEl.textContent = msg ?? '';
-        errEl.style.display = msg ? '' : 'none';
-      }
-      input.style.borderColor = msg ? '#ff7b72' : '#3a4152';
-    };
-    const validateAndCommit = (silentSuccess: boolean): void => {
-      const num = Number(input.value);
-      if (input.value.trim().length === 0 || !Number.isFinite(num)) {
-        showError(`目标值：请填数字`);
-        return;
-      }
-      if (num < 1 || num > 20) {
-        showError(`目标值：应在 1–20 之间`);
-        return;
-      }
-      const next = { ...config.get('difficulty.dcByLevel'), [sub]: Math.round(num) };
-      const r = config.set({ 'difficulty.dcByLevel': next });
-      if (!r.ok) {
-        showError(`未能修改：${r.errors.join('；')}`);
-        return;
-      }
-      showError(null);
-      if (!silentSuccess) setStatus(`已更新：${label}档目标值`);
-    };
-    input.addEventListener('input', () => validateAndCommit(true));
-    input.addEventListener('change', () => validateAndCommit(false));
-  });
 
   // 恢复默认
   const resetBtn = container.querySelector<HTMLElement>('[data-st-settings-reset]');

@@ -139,6 +139,8 @@ export interface ConfigItemMeta {
   default: unknown;
   /** 可空（UI 上表示「留空 = 用宿主默认」，如 cleanse.temperature）。 */
   nullable?: boolean;
+  /** 内部/预留参数：配置与能力保留，但面板不展示（避免用户改一个当前无效的值）。 */
+  hidden?: boolean;
   min?: number;
   max?: number;
   options?: string[];
@@ -155,7 +157,14 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'cleanse.failureStrategy', label: '失败降级', type: 'enum', default: 'passthrough', options: ['passthrough', 'fallback'], desc: 'passthrough = 直推原输入（R2）' },
 
   { key: 'difficulty.level', label: '难度档位', type: 'number', default: 1, min: 0, max: 2, desc: '0 休闲 / 1 标准 / 2 铁人' },
-  { key: 'difficulty.dcByLevel', label: '各档 DC', type: 'object', default: { casual: 10, standard: 12, ironman: 15 }, desc: '休闲 / 标准 / 铁人 各自 DC（唯一 DC 来源）' },
+  {
+    key: 'difficulty.dcByLevel',
+    label: '各档 DC',
+    type: 'object',
+    default: { casual: 10, standard: 12, ironman: 15 },
+    hidden: true,
+    desc: '预留配置项（当前不参与掷骰；targetDC 由清洗判定给出），面板不展示',
+  },
 
   { key: 'd20.advantageRule', label: '优劣势默认', type: 'enum', default: 'normal', options: ['normal', 'advantage', 'disadvantage'], desc: '清洗判定可覆盖' },
   { key: 'd20.nat20', label: '自然 20 规则', type: 'enum', default: 'crit_success', options: ['crit_success', 'normal'], desc: '大成功 / 普通' },
@@ -169,10 +178,10 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'selfCheck.lineLimit', label: '自检行数上限', type: 'number', default: 6, min: 3, max: 20, desc: '防条目膨胀' },
   { key: 'selfCheck.showProbe', label: '显示探针明细', type: 'boolean', default: false, desc: '默认关（只进 console）' },
 
-  { key: 'writeBack.prefixLen', label: '写回前缀长度', type: 'number', default: 10, min: 3, max: 50, desc: '按原话前 N 字定位写回目标' },
-  { key: 'idempotency.cacheMax', label: '幂等缓存上限', type: 'number', default: 20, min: 4, max: 200, desc: '防幂等集合无限增长' },
-  { key: 'probe.previewChars', label: '探针截断字数', type: 'number', default: 20, min: 5, max: 200, desc: 'console/详情里的截断' },
-  { key: 'selfCheck.previewChars', label: '自检截断字数', type: 'number', default: 40, min: 5, max: 200, desc: '自检区显示文本截断' },
+  { key: 'writeBack.prefixLen', label: '写回前缀长度', type: 'number', default: 10, min: 3, max: 50, hidden: true, desc: '内部实现参数：按原话前 N 字定位写回目标' },
+  { key: 'idempotency.cacheMax', label: '幂等缓存上限', type: 'number', default: 20, min: 4, max: 200, hidden: true, desc: '内部实现参数：防幂等集合无限增长' },
+  { key: 'probe.previewChars', label: '探针截断字数', type: 'number', default: 20, min: 5, max: 200, hidden: true, desc: '内部实现参数：console/详情里的截断' },
+  { key: 'selfCheck.previewChars', label: '自检截断字数', type: 'number', default: 40, min: 5, max: 200, hidden: true, desc: '内部实现参数：自检区文本截断' },
   { key: 'dice.dcMin', label: 'DC 下限', type: 'number', default: 1, min: 1, max: 20, desc: 'DC 合法范围下界（单一源）' },
   { key: 'dice.dcMax', label: 'DC 上限', type: 'number', default: 20, min: 1, max: 20, desc: 'DC 合法范围上界（单一源）' },
 ];

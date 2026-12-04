@@ -222,8 +222,110 @@ export async function refinePrompt(
 
 ---
 
-## 七、给 owner 的一段话（简短版）
+## 七、落位执行结果与遗留待办（2026-12-05 交付后回填）
 
+### 7.1 执行结果（实测确认）
+
+| 项 | 结果 |
+|---|---|
+| `npm run check` | **162 全绿**（170 → 162，-8 = `EngineKernel.spec.ts`，预期下降非回归） |
+| 内核纯净性 | `src/kernel/*.ts` 中 `from '../bridge'` **零命中** ✅ |
+| 旧内核删除 | `EngineKernel.ts` / `EngineKernel.spec.ts` 已删；`createEngine` / `createD20AdjudicatorPlugin` 非测试代码**零命中** ✅ |
+| 孤儿类型删除 | `IPlugin` / `HookFn` / `HOOK_RESULT_SCHEMAS` 仅剩 `types.ts:14` 一行注释（记录「已随旧内核移除」）✅ |
+| 在用契约保留 | `DiceRequest` / `DiceResult` / `DifficultyLevel` 正常使用 ✅ |
+
+### 7.2 遗留待办（**不阻塞**，等 owner 定节奏，勿自行动）
+| # | 待办 | 性质 | 建议时机 |
+|---|---|---|---|
+| 1 | `orchestrator` 的 `cleanse` / `adjudicate` / `writeBack` 三段注入点合并为单次 `refinePrompt` 调用 | **形式收口**（底层已委托内核，无第二套逻辑） | owner 定，或下次改 orchestrator 时顺带 |
+| 2 | `write-back`（纯函数零依赖）目前物理上位于 `src/bridge/`，**语义上属管线纯函数** → 迁到 `src/pipeline/` 更一致（纯移动 + 改 import，风险极低） | **目录摆放**（非功能问题） | 将来可迁到 `src/pipeline/` |
+
+> 两条均**不影响** R1–R4、不影响运行时行为；记录在此避免下次接手时丢失上下文。
+>
+> **⚠️ 勘误（2026-12-05 实测）**：原文误写为「kernel 反向 import bridge 的 write-back」——**不成立**。实测 `src/kernel/*.ts` 对 `write-back` **零引用**（grep 命中仅 `refine-prompt.ts` 的变量名 `writeBackText`，其来源是 `composeCleansedUserInput`，位于 `src/prompts/cleanse.ts:47`）。kernel 的实际 import 仅：`../pipeline/types`、`../pipeline/parse`、`./types`、`../plugins/d20-adjudicator/d20`、`./generate-capable`——**完全干净，无 kernel→bridge 反向依赖**。
+
+---
+
+## 八、DC 取值链取证 + 待办合并视图（2026-12-05）
+
+### 8.1 owner 的问题：目标 DC 到底由谁决定？
+
+**结论：由清洗会话（LLM 判定）给出，不是配置钉死。但配置的 `dcByLevel` 目前完全闲置（连兜底都不是）。**
+
+完整取值链（逐环标注实际字段）：
+
+```
+main.ts:144  params.targetDC = targetDCFor(configPort.all())   ← 传入了，但……
+  ↓
+orchestrator.handlePromptReady → refinePrompt(rawInput, params, deps)
+  ↓
+refine-prompt.ts   deps.generateRaw(...)  → LLM 输出 JSON
+  ↓
+parseJudgment(rawText, difficulty)          // Zod: targetDC 必填、int、1–20
+  ↓
+refine-prompt.ts:162  DiceRequest.targetDC = judgment.targetDC   ← ★ 真正生效的就是这个
+  ↓
+rollD20(request, rng, rules)                                        // 内部只用 request.targetDC
+```
+
+| 环 | 用的字段 | 证据 |
+|---|---|---|
+| `main.ts` 传参 | `params.targetDC = targetDCFor(...)` | `main.ts:144` |
+| `refinePrompt` 声明 | `params.targetDC`（注释「兜底」） | `refine-prompt.ts:50` |
+| **`refinePrompt` 实际构造** | **`targetDC: judgment.targetDC`** | **`refine-prompt.ts:162`** |
+| LLM 输出约束 | `targetDC: z.number().int().min(1).max(20)`（`CleansedJudgmentFromLlmSchema` 必填） | `pipeline/types.ts:34` |
+| 解析门槛 | 不合法即 `ParseError` → 直通原输入 | `pipeline/parse/index.ts:65-70` |
+| 掷骰 | 只用 `request.targetDC` | `d20.ts:103,113` |
+
+**`params.targetDC` 是否闲置？—— 是，彻底闲置。** 全文 grep 仅 `refine-prompt.ts:50` 一处**声明**，无任何 `params.targetDC` 引用。
+
+### 8.2 配置 `dcByLevel` 何时真正生效？
+
+**答：对真实掷骰——从未生效。**
+- `dcByLevel` → `targetDCFor()` → `params.targetDC` → **无人读取** → 不进 `DiceRequest`；
+- 它目前只用于：① 设置面板展示；② 自检/浮层的 `liveConfig.targetDC` 镜像（`main.ts:256`）。
+- 由于 LLM 必须给合法 `targetDC`（Zod 必填 + 1–20），**不存在「判定缺失」的情况**，所以连「兜底值」的角色也没轮到。
+
+**这是一个需要 owner 决定的产品问题**（不是 bug）：
+- 若希望「档位 DC 作为基准/兜底」→ 需在 `refine-prompt` 显式引入 `params.targetDC` 作为 fallback，或改为「judgment.targetDC 为偏移量，叠在档位 DC 上」；
+- 若希望「DC 完全由 LLM 定」→ 应在面板/文档里明确「各档 DC 仅作参考/展示」，避免用户误以为调了有效。
+
+### 8.3 难度档位除 DC 外还通过什么影响掷骰？（实测差异表）
+
+| 维度 | 休闲 (0) | 标准 (1) | 铁人 (2) |
+|---|---|---|---|
+| **DC** | 判定给出 | 判定给出 | 判定给出 |
+| **确定性表达** | 视作 Nat 20 大成功 | 视作 Nat 20 大成功 | **仍强制掷骰** |
+| **非确定性表达** | **强制优势 2d20 取高** | 按判定 `advantageState` | 同标准 |
+| **自然 1 大失败** | **免疫**（默认 true） | 会触发 | 会触发 |
+| **forcedOutcome** | 生效 | 生效 | **忽略** |
+
+证据：`d20.ts:102-150`（三分支）；`d20.ts:138-143`（休闲强制 `'advantage'`）。
+
+> ✅ **owner 期望的「休闲 = 必定优势（两骰取高）」已经实现**（`d20.ts:139` 硬编码 `advantage`）。三档并非「只差 DC」——但 **DC 确实三档无差**，差异全在规则上，与 owner 原话「难度设置本身不影响目标掷骰难度，而是通过其他方式落位难度」完全一致。
+
+### 8.4 DC 有无随机成分？
+
+**没有。** `rollD20` 与 `refinePrompt` 中不存在任何 `targetDC ± n` / jitter / 随机浮动代码（grep 零命中）；唯一随机性是掷骰本身（`rng()`）。
+
+> 🟡 **已搁置（非缺陷）**：owner 期望的「**DC 含随机构成**」（「包含某些随机成分的难度构成」）**尚未实现**，但 **owner 2026-12-05 拍板「先不做，等基础稳定」**。当前 DC 完全由 LLM 单次给出、全程无浮动。将来要做时形如「判定 DC ± 随机幅度」。
+
+### 8.5 待办合并视图（供 owner 排优先级）
+
+| # | 事项 | 类别 | 影响 | 结论 / 建议 |
+|---|---|---|---|---|
+| **D1** | 配置 `dcByLevel` 对掷骰完全无效（`params.targetDC` 零使用） | 🔴 → ✅ **已结案** | 面板改 DC 实际无效，已避免误导 | **owner 2026-12-05 拍板：面板移除该组 + 配置标 `hidden: true`（配置能力保留）**；`targetDC` 由清洗判定给出，属定案非缺陷 |
+| **F1** | DC 无随机构成（owner 期望「含随机成分的难度构成」） | 🟡 **已搁置** | 当前 DC 由 LLM 单次给出、无浮动 | **owner：「先不做，等基础稳定」**；将来要做时形如「判定 DC ± 随机幅度」 |
+| 3 | `orchestrator` 三段注入点未合并为单次 `refinePrompt` | ⚪ 形式收口 | 无运行时影响 | 下次改 orchestrator 时顺带 |
+| 4 | `write-back` 物理位于 `bridge/`（语义属管线） | ⚪ 目录摆放 | 无运行时影响 | 可迁 `src/pipeline/` |
+| 5 | `IPlugin` 孤儿类型已删，插件调度器当前无 | ⚪ 已处理 | 无 | 已在 3.3b 声明「预留，当前不可用」 |
+| 6 | 三档规则差异（确定性 / 优劣势 / 自然 1 / 强制成败） | ✅ **已实现，无需行动** | — | owner 期望的「休闲必定优势」已生效（`d20.ts:139`）|
+
+> **区分提醒**：第 6 项（三档规则）是 **✅ 已实现**；F1（DC 随机）是 **🟡 已搁置（owner 决定暂不做）**；两者极易混淆——下次看到「档位/随机」字样时请先对照本表，不要当成缺陷。
+
+---
+
+## 九、给 owner 的一段话（简短版）
 **新内核就是你现在跑通的这条链**，不用改代码逻辑：拿原话对照——「小会话」（静默 generateRaw）、「推理」（清洗提示词 + LLM）、「工具链」（D20 纯代码算）、「修剪」（JSON+Zod）、「产出有效提示词」（写回主模型），五件事现在都在做。
 
 **推荐做法（③）**：不搬目录、不接回旧内核，只新增一个 `src/kernel/refinePrompt()` —— 名字就是你的定义，内部把上面五步串起来，唯一碰酒馆的 `generateRaw` 靠参数传进去（内核本身保持纯净）。这样「内核」从概念变成代码里真实存在的一个函数，而且现有测试一个都不用改（170 绿不变）。

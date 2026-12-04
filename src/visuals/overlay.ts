@@ -49,24 +49,22 @@ function statusBadge(state: OverlayState): string {
 /** 渲染难度设置条目（三档下拉 + DC 输入）。 */
 function renderDifficultyEntry(state: OverlayState, onChange: DifficultyChangeHandler): string {
   const value = state.entries.find((e) => e.kind === 'difficulty')?.value as
-    | { difficulty?: 0 | 1 | 2; targetDC?: number; difficultyLabel?: string }
+    | { difficulty?: 0 | 1 | 2; difficultyLabel?: string }
     | undefined;
   const difficulty = value?.difficulty ?? state.difficulty;
-  const targetDC = value?.targetDC ?? state.targetDC;
   const labels: Record<number, string> = { 0: '休闲', 1: '标准', 2: '铁人' };
   const options = [0, 1, 2]
     .map((d) => `<option value="${d}" ${d === difficulty ? 'selected' : ''}>${labels[d]}</option>`)
     .join('');
+  // 浮层**不显示 DC**（owner 2026-12-05 拍板）：浮层 DC 来自配置、与实际掷骰 DC
+  // （judgment.targetDC）不同，且改了当前无效 → 双重误导。
+  // 真实 DC 见楼层面板每一轮的「目标 DC」行（那里是判定给出的真实值）。
   return `
     <div style="margin-top:8px;padding-top:8px;border-top:1px solid #3a4152">
-      <div style="font-weight:600;margin-bottom:4px">难度设置</div>
+      <div style="font-weight:600;margin-bottom:4px">难度档位</div>
       <div style="display:flex;gap:8px;align-items:center">
         <select data-st-difficulty-select style="background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:2px 4px">${options}</select>
-        <label style="color:#8a93a8">DC</label>
-        <input type="number" min="1" max="20" value="${targetDC}"
-               data-st-difficulty-dc
-               style="width:52px;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:2px 4px" />
-        <span style="color:#8a93a8">（下次清洗生效）</span>
+        <span style="color:#8a93a8">（每轮目标 DC 由清洗判定给出，见楼层条目）</span>
       </div>
     </div>`;
 }
@@ -165,19 +163,12 @@ export function renderOverlay(
       ${difficultyHtml}
     </div>`;
 
-  // 绑定难度设置事件（变更后回调桥接层）
+  // 绑定难度档位事件（仅档位；DC 由判定给出，浮层不再提供 DC 输入）
   const select = container.querySelector<HTMLSelectElement>('[data-st-difficulty-select]');
-  const input = container.querySelector<HTMLInputElement>('[data-st-difficulty-dc]');
-  if (select && input) {
+  if (select) {
     select.addEventListener('change', () => {
       const d = Number(select.value) as 0 | 1 | 2;
-      const dc = Number(input.value);
-      onChange(d, Number.isFinite(dc) ? Math.min(20, Math.max(1, dc)) : 12);
-    });
-    input.addEventListener('change', () => {
-      const d = Number(select.value) as 0 | 1 | 2;
-      const dc = Number(input.value);
-      onChange(d, Number.isFinite(dc) ? Math.min(20, Math.max(1, dc)) : 12);
+      onChange(d, NaN); // 只传档位；DC 不由此处设置（保持当前档 DC）
     });
   }
 

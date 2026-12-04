@@ -360,7 +360,11 @@ Dev 提供了一份现状部件盘点，与本案划界**逐项一致**，且精
 
 > **统一口径（Linger 定义）**：「用户可调项」= `SETTINGS_FIELD_META` 条目数，`difficulty.dcByLevel` 算 **1 项**（3 个子值归一个 UI 分组）。
 > **总项数：23 项**（`SETTINGS_FIELD_META` 实测 23 条；`StorytellerConfigSchema` 也 23 个字段，一一对应）。**注**：原第 24 项 `difficulty.targetDC`（单值 DC）已在 `8a844bd` 作为 DC 双源缺陷收敛移除（单一来源 = `difficulty.dcByLevel[level]`，见 `targetDCFor()`）。
-> **面板可见 19 项**：23 项中有 4 项属内部实现参数（`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax`），在设置面板中 `hidden: true`（**配置能力保留、schema 不变、仅面板不展示**）。即：**配置共 23 项，面板显示 19 项**——两个数字以本节为准。
+> **面板可见 18 项**：23 项中有 **5 项**标 `hidden: true`（面板不展示、配置能力保留、schema 不变）：
+> - 4 项内部实现参数：`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax`
+> - **1 项 owner 2026-12-05 拍板移除面板：`difficulty.dcByLevel`**（因 targetDC 实际由清洗判定给出，配置 DC 不参与掷骰——面板上改它无效果，故移除；配置保留以备将来改「偏移量模式」）
+>
+> 即：**配置共 23 项，面板显示 18 项**——两个数字以本节为准。
 > **接入状态实测（2026-12-05 `8a844bd` 后）：已接入 23/23，全部生效。**
 > **接入状态实测（2026-12-05 `8a844bd` 后）：已接入 23/23，全部生效。** 逐项 grep 业务代码（排除 config 目录与 spec）核实：全部 23 项均已在 `main.ts` / `orchestrator.ts` / `interceptor.ts` / `settings-window.ts` / `overlay.ts` / `cleanse-session.ts` 中被实际读取，**无未接入项**。
 > ⚠️ `d20.advantageRule` **已传入 d20 但未参与判定逻辑**（`rollD20` 里只用了 nat20/nat1/leisureImmuneNat1，advantageRule 仅在 `D20Rules` 类型/默认值里）→ 语义待 S5 落实（见下方裁定）。
@@ -492,14 +496,14 @@ export function createMemorySettingsStore(): SettingsStore   // 本轮内存实�
 
 ### 14.1 第一版项清单（7 组，其余留配置层后续补）
 
-> **数字口径**：配置层共 **23 项**（含内部参数），设置面板**展示 19 项**（4 项内部参数 `hidden: true`：`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax`）。下列 7 组均在“可见 19”内。
+> **数字口径**：配置层共 **23 项**（含内部参数），设置面板**展示 18 项**（5 项 `hidden: true`：`cleanse.temperature` / `cleanse.maxChatHistory` / `dice.dcMin` / `dice.dcMax` / **`difficulty.dcByLevel`**）。下列 7 组中，**第 4 组「各档 DC」已按 owner 拍板从面板移除**（见 §14.1 表注）。
 
 | # | 中文标签 | 键名 | 控件 | 范围/默认 | 说明文案（直接给 UI 用） |
 |---|---|---|---|---|---|
 | 1 | 清洗超时（秒） | `cleanse.timeoutMs` | 数字 | 3–60，默认 **15** | 「清洗最多等这么久，超时就直通你的原话，不会卡住」 |
 | 2 | 启用清洗 | `cleanse.enabled` | 开关 | 默认**开** | 「关掉后完全不动你的话（只保留界面观察）」 |
 | 3 | 启用写回 | `writeBack.enabled` | 开关 | 默认**开** | 「关掉后只看不改：界面显示清洗结果，但不修改发给 AI 的内容」 |
-| 4 | 各档 DC | `difficulty.dcByLevel` | 3 个数字 | 休闲/标准/铁人，各 1–20 | 「不同难度下的目标值，数字越大越难」（**无独立「目标 DC」项**：三档各自一个值，当前取哪档由上方难度档位决定） |
+| ~~4~~ | ~~各档 DC~~ | `difficulty.dcByLevel` | — | — | **owner 2026-12-05 拍板：从面板移除**（targetDC 实际由清洗判定给出，配置 DC 不参与掷骰；配置项保留并标 `hidden: true`，将来若改「偏移量模式」可直接启用） |
 | 5 | 清洗模型 | `cleanse.model` | 文本（自由填写） | 留空 = 用主模型 | 「留空就用你当前的主模型；也可以填模型名（更快）」 |
 | 6 | 自检区 | `selfCheck.show` / `selfCheck.lineLimit` / `selfCheck.showProbe` | 开关 + 数字(1–20) + 开关 | 开 / 6 / 关 | 「界面上那块“自检”信息的显示控制」 |
 | 7 | 恢复默认 | — | 按钮 | — | 「一键把所有设置还原成默认值」 |

@@ -12,15 +12,45 @@
    - 依托酒馆楼层变量绑定机制，同时在微内核维护状态快照栈。当用户在前端重新生成（Swipe）或撤回消息时，状态、事件池及记忆游标同步回退至上一轮起点。
 
 ## 模块 B：轻量提取与 D20 裁决器（Extractor & D20 Adjudicator）
+
+> **DC 最终定案（owner 2026-12-05）**：**	argetDC 由清洗判定（judgment.targetDC）给出**；config.difficulty.dcByLevel 为**预留配置项，当前不参与掷骰**（面板已移除、标 hidden: true）。DC 目前**无随机成分**（owner 决定暂不做，等基础稳定）。
 1. **三档难度权限矩阵：**
    - `0 - 休闲（Casual）`：确定性表达默认视作大成功（Nat 20）；非确定性表达进行优势掷骰（2d20取高）且从不触发大失败；允许改写任意世界状态。
    - `1 - 标准（Standard）`：确定性表达视作大成功；非确定性表达进行常规或优劣势掷骰；仅允许在合理范围内改写白名单状态。
    - `2 - 铁人（Ironman）`：无论是否为确定性表达，强制进入 D20 掷骰检定；禁止通过输入直接改写任何世界状态。
 2. **D20 掷骰器输入/输出契约：**
    - 输入：`difficulty (0|1|2)`、`targetDC (1-20)`、`advantageState ('normal'|'advantage'|'disadvantage')`、`forcedOutcome ('none'|'auto_success'|'auto_fail')`。
-   - **targetDC 的单一来源（`8a844bd` 收敛）**：targetDC **不是独立配置项**，而是按当前档位从 `difficulty.dcByLevel[levelKey(difficulty.level)]` 派生（`config/settings.ts` 的 `targetDCFor(cfg)`）；**无单独的「目标 DC」配置、无 override 概念**。`liveConfig.targetDC` 仅为每轮从 `configPort.all()` 重算的派生镜像。
+   - **targetDC 的实际来源（2026-12-05 取证，重要）**：**由清洗会话（LLM 判定）给出**，不是配置钉死。完整取值链：
+     ```
+     orchestrator.handlePromptReady
+       → refinePrompt(rawInput, params, deps)
+         → deps.generateRaw(小会话) → LLM 输出 JSON
+         → parseJudgment(rawText, difficulty)          // Zod: targetDC = z.number().int().min(1).max(20)（必填）
+         → judgment.targetDC                           // ← 真正的 DC
+         → DiceRequest { targetDC: judgment.targetDC }  // refine-prompt.ts:162
+         → rollD20(request, rng, rules)
+     ```
+     证据：`kernel/refine-prompt.ts:162` `targetDC: judgment.targetDC`；`pipeline/types.ts:34` `targetDC: z.number().int().min(1).max(20)`（`CleansedJudgmentFromLlmSchema` 必填）；`pipeline/parse/index.ts:65-70` 校验不过即 `ParseError`。
+   - **`params.targetDC` 现状：彻底闲置**（`refine-prompt.ts:50` 声明，全文件无 `params.targetDC` 使用）。它由 `main.ts` 用 `targetDCFor(configPort.all())`（= `dcByLevel[levelKey(level)]`）传入，但**从未被读取**。
+   - **因此：配置 `difficulty.dcByLevel` 目前对真实掷骰无任何影响**（仅用于 UI 展示与自检的 `liveConfig.targetDC`）。
+   - **✅ 最终定案（owner 2026-12-05 拍板）**：**`targetDC` 由清洗判定给出；`dcByLevel` 为预留配置项，当前不参与掷骰。** 为避免用户误以为调了有效，该配置已标 `hidden: true`（面板不展示）、配置能力保留——将来若改「偏移量模式」（`实际 DC = judgment.targetDC + 档位修正`）可直接启用。**这不是缺陷，是已拍板的设计。**
    - **优劣势优先级（Linger 裁定）**：`advantageState` 以清洗判定产出为准；仅当判定未给出有效值时，才用配置 `d20.advantageRule` 兜底（配置绝不覆盖判定）。
+   - **DC 无随机成分**：`targetDC` 全程无数值浮动（无 ±2、无 jitter）；唯一随机性来自掷骰本身（`rollD20` 的 `rng()`）。若 owner 要「DC 带随机浮动」，那是**待补功能**。
    - 输出：`success (boolean)`、`delta (number)`、`finalRoll (number)`、`critType ('none'|'nat20'|'nat1')`。
+
+2b. **三档难度的实际差异表（2026-12-05 逐行核实 `d20.ts`）**：
+
+| 维度 | 休闲 (0) | 标准 (1) | 铁人 (2) |
+|---|---|---|---|
+| **DC** | 判定给出（与档位无关） | 判定给出 | 判定给出 |
+| **确定性表达** | 视作 Nat 20 大成功 | 视作 Nat 20 大成功 | **仍强制掷骰**（忽略确定性）|
+| **非确定性表达** | **强制优势 2d20 取高** | 按判定 `advantageState`（normal/adv/dis） | 同标准 |
+| **自然 1 大失败** | **免疫**（`leisureImmuneNat1`，默认 true） | 会触发大失败 | 会触发 |
+| **forcedOutcome（强制成败）** | 生效 | 生效 | **忽略**（铁人强制掷骰） |
+
+证据：`d20.ts:102-150`（`rollD20` 三档分支）；`d20.ts:138-143`（休闲强制 `'advantage'` + `leisureImmuneNat1`）。
+
+> ✅ **结论：owner 期望的「休闲 = 必定优势（两骰取高）」已实现**（`d20.ts:139` 硬编码 `'advantage'`）。三档不是「只差 DC」——但 **DC 本身确实三档无差**，三档的差别全在规则（确定性/优劣势/自然 1/强制成败），与 owner 原话「难度设置本身不影响目标掷骰难度，而是通过其他方式落位难度」**完全一致**。
 3. **0-20 程度量级提示词刻度（随裁决注入主会话）：**
    - `0-2`：微弱波澜 / 勉强收场
    - `3-6`：明确占优或受损
@@ -90,4 +120,5 @@
    - 最近一次事件收到（payload 摘要）。
 2. **楼层式对照条目**：默认显示**原话**，下拉展开润色后提示词 + 判定字段 + 掷骰结果 + 诊断；挂载楼层 → 聊天区 → body 三级。
 3. **已删除项**（docs/09 §5.2）：恒 true 的「助手：有/无」；不进 UI 的 50 条探针日志；「事件注册结果」不再污染「最近一次事件收到」行。
+
 

@@ -45,6 +45,20 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
     }
   });
 
+  it('`difficulty.dcByLevel` 标 hidden: true（owner 拍板：配置保留、面板不显示）', () => {
+    const meta = CONFIG_META.find((m) => m.key === 'difficulty.dcByLevel');
+    expect(meta?.hidden).toBe(true);
+    // 配置项本身仍在（能力保留，将来可启用）
+    expect(DEFAULT_CONFIG['difficulty.dcByLevel']).toBeDefined();
+  });
+
+  it('面板可见项 = 总数 − hidden 项（口径可重算，避免数字对不上）', () => {
+    const total = CONFIG_META.length;
+    const hidden = CONFIG_META.filter((m) => m.hidden === true).length;
+    expect(total).toBe(23);
+    expect(total - hidden).toBe(18); // 面板可见 18 项
+  });
+
   it('docs/11 §13.1 的参数全部在列（targetDC 已删，DC 归一到 dcByLevel）', () => {
     const required = [
       'cleanse.timeoutMs',

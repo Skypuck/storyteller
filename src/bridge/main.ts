@@ -241,7 +241,7 @@ export function startStorytellerBridge(
     }
     configPort.set({ 'difficulty.level': difficulty, 'difficulty.dcByLevel': byLevel });
     syncLiveConfig();
-    settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]} / DC ${byLevel[sub]}（下次清洗生效）`;
+    settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]}（每轮目标 DC 由清洗判定给出）`;
     if (settingsVisible) renderSettings();
     renderOverlayNow(
       cleanseStatus.ok === null ? 'idle' : cleanseStatus.ok ? 'done' : 'error',

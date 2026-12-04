@@ -142,6 +142,24 @@ describe('R3.6 — 回归防护：orchestrator 存在时楼层条目仍被挂载
     expect(failed?.entry?.diag).toContain('失败');
   });
 
+  it('R3.1：失败路径也带 messageId（不是 null）', async () => {
+    const states: Array<Partial<StorytellerState>> = [];
+    const orch = createOrchestrator(
+      makeDeps({
+        capture: () => ({ text: '我尝试撬门', source: 'anchor', messageId: 12 }),
+        cleanse: async () => {
+          throw new Error('超时');
+        },
+        onState: (s) => states.push(s),
+      }),
+    );
+    await orch.handlePromptReady(payload() as never);
+    const failed = states.find((s) => s.phase === 'failed');
+    expect(failed?.entry?.messageId).toBe(12); // 捕获到的 mid 被带进失败 entry
+  });
+});
+
+describe('R2 — 失败直推原输入，永不 reject', () => {
   it('entry 带 messageId（每条用户输入按 id 独立存放 → Map 不覆盖）', async () => {
     const states: Array<Partial<StorytellerState>> = [];
     const orch = createOrchestrator(

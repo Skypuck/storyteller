@@ -29,7 +29,7 @@ export const STORAGE_KEY = 'storyteller.settings.v1';
 export interface PanelField {
   key: keyof StorytellerConfig;
   label: string;
-  kind: 'number' | 'toggle';
+  kind: 'number' | 'toggle' | 'text';
   min?: number;
   max?: number;
   /** 显示单位换算（如秒 ↔ 毫秒）。 */
@@ -37,7 +37,7 @@ export interface PanelField {
   hint: string;
 }
 
-/** 第一版常用项（owner 清单）。 */
+/** 第一版常用项（owner 清单，docs/11 §14 七组）。 */
 export const PANEL_FIELDS: readonly PanelField[] = [
   {
     key: 'cleanse.timeoutMs',
@@ -48,9 +48,20 @@ export const PANEL_FIELDS: readonly PanelField[] = [
     scale: 1000,
     hint: '清洗最多等这么久；超时就直通你的原话，不会卡住',
   },
-  { key: 'cleanse.enabled', label: '启用清洗', kind: 'toggle', hint: '关掉 = 整条链路旁路，只保留界面观察' },
-  { key: 'writeBack.enabled', label: '启用写回', kind: 'toggle', hint: '关掉 = 只观察不修改发给模型的提示词' },
-  { key: 'selfCheck.show', label: '显示自检区', kind: 'toggle', hint: '浮窗底部的诊断信息' },
+  { key: 'cleanse.enabled', label: '启用清洗', kind: 'toggle', hint: '关掉后完全不动你的话（只保留界面观察）' },
+  {
+    key: 'writeBack.enabled',
+    label: '启用写回',
+    kind: 'toggle',
+    hint: '关掉后只看不改：界面显示清洗结果，但不修改发给 AI 的内容',
+  },
+  {
+    key: 'cleanse.model',
+    label: '清洗模型',
+    kind: 'text',
+    hint: '留空就用你当前的主模型；也可以填轻量模型名（更快）',
+  },
+  { key: 'selfCheck.show', label: '显示自检区', kind: 'toggle', hint: '界面上那块「自检」信息的显示控制' },
   {
     key: 'selfCheck.lineLimit',
     label: '自检行数上限',
@@ -60,6 +71,18 @@ export const PANEL_FIELDS: readonly PanelField[] = [
     hint: '防止自检条目太多挤满浮窗',
   },
   { key: 'selfCheck.showProbe', label: '显示探针明细', kind: 'toggle', hint: '最近一次事件的原始内容（排查用）' },
+];
+
+/** 难度三档的 DC 子字段（与 difficulty.dcByLevel 对应）。 */
+export interface DcField {
+  key: 'casual' | 'standard' | 'ironman';
+  label: string;
+}
+
+export const DC_FIELDS: readonly DcField[] = [
+  { key: 'casual', label: '休闲' },
+  { key: 'standard', label: '标准' },
+  { key: 'ironman', label: '铁人' },
 ];
 
 const WINDOW_STYLE = `
@@ -139,6 +162,16 @@ export function renderSettingsWindow(
           <input type="checkbox" ${testId} ${checked} style="width:18px;height:18px;cursor:pointer" />
         </div>`;
     }
+    if (f.kind === 'text') {
+      const val = typeof raw === 'string' ? raw : '';
+      return `
+        <div style="padding:6px 0;border-bottom:1px solid #2c3242">
+          <div>${escapeHtml(f.label)}</div>
+          <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">${escapeHtml(f.hint)}</div>
+          <input type="text" ${testId} value="${escapeHtml(val)}" placeholder="留空 = 用主模型"
+                 style="width:100%;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px" />
+        </div>`;
+    }
     const scale = f.scale ?? 1;
     const shown = typeof raw === 'number' ? raw / scale : '';
     const unit = f.scale === 1000 ? '秒' : '';
@@ -152,6 +185,33 @@ export function renderSettingsWindow(
       </div>`;
   }).join('');
 
+  // 难度三档下拉 + 三档各一个 DC
+  const difficultyLevel = config.get('difficulty.level');
+  const levelOptions = [
+    { v: 0, t: '休闲' },
+    { v: 1, t: '标准' },
+    { v: 2, t: '铁人' },
+  ]
+    .map((o) => `<option value="${o.v}" ${o.v === difficultyLevel ? 'selected' : ''}>${o.t}</option>`)
+    .join('');
+  const dcByLevel = config.get('difficulty.dcByLevel');
+  const dcRows = DC_FIELDS.map(
+    (f) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+        <span style="color:#cfd6e6;font-size:12px;min-width:48px">${escapeHtml(f.label)}</span>
+        <input type="number" data-st-dc="${f.key}" value="${dcByLevel[f.key]}" min="1" max="20"
+               style="width:80px;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:3px" />
+      </div>`,
+  ).join('');
+
+  const difficultyBlock = `
+    <div style="padding:6px 0;border-bottom:1px solid #2c3242">
+      <div>难度档位与各档目标值</div>
+      <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">不同难度下的目标值，数字越大越难（1–20）</div>
+      <select data-st-difficulty style="width:100%;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px">${levelOptions}</select>
+      ${dcRows}
+    </div>`;
+
   container.innerHTML = `
     <div style="${WINDOW_STYLE}">
       <div data-st-drag-handle style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid #2c3242;cursor:move">
@@ -161,8 +221,9 @@ export function renderSettingsWindow(
       <div style="padding:8px 10px">
         <div style="color:#8a93a8;font-size:11px;margin-bottom:6px">改完立即生效，无需刷新。设置会保存在浏览器里。</div>
         ${rows}
+        ${difficultyBlock}
         <div style="color:#5f6779;font-size:11px;margin-top:8px;padding-top:6px;border-top:1px solid #2c3242">
-          难度 DC 分档与清洗模型选择正在确认中，暂未开放（当前使用内置默认值）。
+          其余参数已集中在配置层，后续版本陆续开放。
         </div>
         <div style="display:flex;gap:8px;margin-top:10px">
           <button data-st-settings-reset style="flex:1;background:#141821;color:#ff7b72;border:1px solid #3a4152;border-radius:4px;padding:5px;cursor:pointer">恢复默认</button>
@@ -187,6 +248,11 @@ export function renderSettingsWindow(
         setStatus(r.ok ? `已更新：${field.label}` : `未能修改：${r.errors.join('；')}`);
         return;
       }
+      if (field.kind === 'text') {
+        const r = config.set({ [key]: input.value } as Partial<StorytellerConfig>);
+        setStatus(r.ok ? `已更新：${field.label}${input.value.trim() ? '' : '（留空 = 主模型）'}` : `未能修改：${r.errors.join('；')}`);
+        return;
+      }
       const num = Number(input.value);
       const scale = field.scale ?? 1;
       if (!Number.isFinite(num)) {
@@ -202,6 +268,35 @@ export function renderSettingsWindow(
       setStatus(r.ok ? `已更新：${field.label}` : `未能修改：${r.errors.join('；')}`);
     };
     input.addEventListener('change', commit);
+  });
+
+  // 难度档位
+  const levelSel = container.querySelector<HTMLSelectElement>('[data-st-difficulty]');
+  if (levelSel) {
+    levelSel.addEventListener('change', () => {
+      const lv = Number(levelSel.value);
+      const r = config.set({ 'difficulty.level': lv } as Partial<StorytellerConfig>);
+      setStatus(r.ok ? '已更新：难度档位' : `未能修改：${r.errors.join('；')}`);
+    });
+  }
+
+  // 各档 DC
+  container.querySelectorAll<HTMLInputElement>('[data-st-dc]').forEach((input) => {
+    const sub = input.getAttribute('data-st-dc') as 'casual' | 'standard' | 'ironman';
+    input.addEventListener('change', () => {
+      const num = Number(input.value);
+      if (!Number.isFinite(num)) {
+        setStatus(`目标值：请填数字`);
+        return;
+      }
+      if (num < 1 || num > 20) {
+        setStatus(`目标值：应在 1–20 之间`);
+        return;
+      }
+      const next = { ...config.get('difficulty.dcByLevel'), [sub]: Math.round(num) };
+      const r = config.set({ 'difficulty.dcByLevel': next });
+      setStatus(r.ok ? `已更新：${sub === 'casual' ? '休闲' : sub === 'standard' ? '标准' : '铁人'}档目标值` : `未能修改：${r.errors.join('；')}`);
+    });
   });
 
   // 恢复默认

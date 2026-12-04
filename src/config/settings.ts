@@ -35,8 +35,8 @@ export const StorytellerConfigSchema = z.object({
   'cleanse.timeoutMs': z.number().int().min(3000).max(60000),
   /** 清洗会话是否启用（false = 完全直通，停用前置链路）。 */
   'cleanse.enabled': z.boolean(),
-  /** 清洗子会话模型：main=主连接 / light=轻量 / custom=自定义 api。 */
-  'cleanse.model': z.enum(['main', 'light', 'custom']),
+  /** 清洗子会话模型：**自由文本，留空 = 用当前主模型**（填了则作为自定义模型名传给 custom_api）。 */
+  'cleanse.model': z.string(),
   /** 清洗会话温度（null = 跟模型默认）。 */
   'cleanse.temperature': z.number().min(0).max(2).nullable(),
   /** 清洗会话携带的历史条数（0 = 不带；'all' = 全部）。 */
@@ -102,7 +102,7 @@ export type StorytellerConfig = z.infer<typeof StorytellerConfigSchema>;
 export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
   'cleanse.timeoutMs': 15000,
   'cleanse.enabled': true,
-  'cleanse.model': 'main',
+  'cleanse.model': '',
   'cleanse.temperature': null,
   'cleanse.maxChatHistory': 0,
   'cleanse.failureStrategy': 'passthrough',
@@ -138,7 +138,7 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
 export interface ConfigItemMeta {
   key: keyof StorytellerConfig;
   label: string;
-  type: 'number' | 'boolean' | 'enum' | 'object';
+  type: 'number' | 'boolean' | 'enum' | 'object' | 'string';
   default: unknown;
   /** 可空（UI 上表示「留空 = 用宿主默认」，如 cleanse.temperature）。 */
   nullable?: boolean;
@@ -152,7 +152,7 @@ export interface ConfigItemMeta {
 export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'cleanse.timeoutMs', label: '清洗超时(ms)', type: 'number', default: 15000, min: 3000, max: 60000, desc: '清洗会话最大等待；超时即放行原输入' },
   { key: 'cleanse.enabled', label: '启用清洗', type: 'boolean', default: true, desc: '关闭后完全直通，停用前置链路' },
-  { key: 'cleanse.model', label: '清洗模型', type: 'enum', default: 'main', options: ['main', 'light', 'custom'], desc: '主连接 / 轻量模型 / 自定义 api' },
+  { key: 'cleanse.model', label: '清洗模型', type: 'string', default: '', desc: '留空 = 用当前主模型；也可填轻量模型名（更快）' },
   { key: 'cleanse.temperature', label: '清洗温度', type: 'number', default: null, nullable: true, min: 0, max: 2, desc: '空 = 跟模型默认' },
   { key: 'cleanse.maxChatHistory', label: '携带历史条数', type: 'number', default: 0, min: 0, max: 50, desc: '0 = 不带历史（速度优先）' },
   { key: 'cleanse.failureStrategy', label: '失败降级', type: 'enum', default: 'passthrough', options: ['passthrough', 'fallback'], desc: 'passthrough = 直推原输入（R2）' },

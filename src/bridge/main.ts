@@ -251,8 +251,7 @@ export function startStorytellerBridge(
     const levelDC = difficulty === 0 ? byLevel.casual : difficulty === 2 ? byLevel.ironman : byLevel.standard;
     const dc = Number.isFinite(targetDC) ? Math.min(dcMax, Math.max(dcMin, Math.round(targetDC))) : levelDC;
     configPort.set({ 'difficulty.level': difficulty, 'difficulty.targetDC': dc });
-    liveConfig.difficulty = difficulty;
-    liveConfig.targetDC = dc;
+    syncLiveConfig();
     settingsStatus = `已更新：难度 ${DIFFICULTY_LABELS[difficulty]} / DC ${dc}（下次清洗生效）`;
     if (settingsVisible) renderSettings();
     renderOverlayNow(
@@ -261,6 +260,20 @@ export function startStorytellerBridge(
       cleanseStatus.ok === null ? '待机，发送消息开始清洗' : cleanseStatus.ok ? '清洗完成，已交给主模型' : '清洗失败，已放行原输入',
     );
   }
+
+  /** 第5项：面板改配置后，旧浮窗/难度条目同步到同一数据源（双向）。 */
+  const syncLiveConfig = (): void => {
+    liveConfig.difficulty = configPort.get('difficulty.level') as 0 | 1 | 2;
+    liveConfig.targetDC = configPort.get('difficulty.targetDC');
+  };
+  configPort.subscribe(() => {
+    syncLiveConfig();
+    renderOverlayNow(
+      cleanseStatus.ok === null ? 'idle' : cleanseStatus.ok ? 'done' : 'error',
+      null,
+      cleanseStatus.ok === null ? '待机，发送消息开始清洗' : cleanseStatus.ok ? '清洗完成，已交给主模型' : '清洗失败，已放行原输入',
+    );
+  });
 
   // —— 可视化会话（仅驱动浮层步骤文案）——
   const vizSessionOptions: CleansingSessionOptions = {
@@ -374,9 +387,9 @@ export function startStorytellerBridge(
     },
     // P2 清洗（内含 P3 解析 + P4 掷骰 + 组装，复用 runCleansingSession；超时/规则/模型从配置读）
     cleanse: async (rawInput) => {
-      // 配置：清洗模型（light/custom 需 customApi 提供；未提供则退回主连接）
-      const modelSel = readConfig('cleanse.model');
-      const customApi = modelSel !== 'main' ? cleanseCustomApi : undefined;
+      // 配置：清洗模型（自由文本，空 = 用主模型；填了则作为自定义模型名传给 custom_api）
+      const modelSel = String(readConfig('cleanse.model') ?? '').trim();
+      const customApi = modelSel.length > 0 ? { model: modelSel } : undefined;
       const outcome = await runCleansingSession(th, rawInput, {
         difficulty: liveConfig.difficulty,
         targetDC: liveConfig.targetDC,
@@ -428,18 +441,30 @@ export function startStorytellerBridge(
       // R3 回归修复：phase=done/failed 时挂楼层内嵌层（每条用户输入各一份）
       if (state.entry) {
         const e = state.entry;
-        const key: number | 'body' = e.messageId ?? 'body';
-        const data: FloorEntryData = {
-          messageId: e.messageId,
-          rawInput: e.rawInput,
-          cleansedText: e.cleansedText,
-          judgment: e.judgment as FloorEntryData['judgment'],
-          diceResult: e.diceResult as FloorEntryData['diceResult'],
-          writeBackText: e.writeBackText,
-          cleansed: e.cleansed,
-          diag: e.diag,
-        };
-        floorEntries.set(key, data);
+        // R3 & 第4项：messageId 为 null 时只更新浮层，不进 Map（避免 'body' 假条目）
+        if (e.messageId === null) {
+          lastEntry = {
+            messageId: null,
+            rawInput: e.rawInput,
+            cleansedText: e.cleansedText,
+            judgment: e.judgment as FloorEntryData['judgment'],
+            diceResult: e.diceResult as FloorEntryData['diceResult'],
+            writeBackText: e.writeBackText,
+            cleansed: e.cleansed,
+            diag: e.diag,
+          };
+        } else {
+          const data: FloorEntryData = {
+            messageId: e.messageId,
+            rawInput: e.rawInput,
+            cleansedText: e.cleansedText,
+            judgment: e.judgment as FloorEntryData['judgment'],
+            diceResult: e.diceResult as FloorEntryData['diceResult'],
+            writeBackText: e.writeBackText,
+            cleansed: e.cleansed,
+            diag: e.diag,
+          };
+          floorEntries.set(e.messageId, data);
         // R3 持久化（docs/12 §2.6）：写进 message.extra.storyteller，跟随楼层保存；
         // 重渲染/切聊天后可从 extra 恢复（否则刷新即丢）。
         if (e.messageId !== null) {
@@ -478,6 +503,7 @@ export function startStorytellerBridge(
             }
           }, ms);
         }
+        } // else 块结束
       }
       if (state.phase === 'cleansing') {
         setStateMachine('已触发，待清洗');

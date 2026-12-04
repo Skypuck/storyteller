@@ -73,8 +73,8 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
     for (const m of CONFIG_META) {
       expect(m.label.length).toBeGreaterThan(0);
       expect(m.desc.length).toBeGreaterThan(0);
-      expect(['number', 'boolean', 'enum', 'object']).toContain(m.type);
-      expect(m.default).toBeDefined();
+      expect(['number', 'boolean', 'enum', 'object', 'string']).toContain(m.type);
+      expect(m.default !== undefined).toBe(true);
     }
   });
 });
@@ -93,10 +93,18 @@ describe('StorytellerConfigSchema — 范围校验', () => {
     expect(StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'difficulty.targetDC': 21 }).success).toBe(false);
   });
 
-  it('非法枚举被拒', () => {
+  it('非法枚举被拒（cleanse.model 现为自由文本，改用其它枚举项验证）', () => {
     expect(
-      StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'cleanse.model': 'gpt' as never }).success,
+      StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'cleanse.failureStrategy': 'nope' as never })
+        .success,
     ).toBe(false);
+  });
+
+  it('cleanse.model 接受任意字符串（留空 = 主模型）', () => {
+    expect(StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'cleanse.model': '' }).success).toBe(true);
+    expect(
+      StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'cleanse.model': 'gpt-4o-mini' }).success,
+    ).toBe(true);
   });
 });
 

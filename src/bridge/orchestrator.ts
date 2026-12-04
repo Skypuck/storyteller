@@ -83,6 +83,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         return;
       }
       inFlight = true;
+      /** R3.1：失败路径也要带 messageId（在 try 里捕获，catch 里可用）。 */
+      let capturedMid: number | null = null;
       try {
         if (!payload || payload.dryRun) return;
 
@@ -95,8 +97,25 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         // P1 取输入
         emit({ phase: 'capturing' });
         const cap = deps.capture(anchorChatId);
+        capturedMid = cap.messageId;
         if (cap.text.trim().length === 0) {
-          emit({ phase: 'failed', readInput: '', readSource: '未取到', failReason: '未取到玩家输入' });
+          emit({
+            phase: 'failed',
+            readInput: '',
+            readSource: '未取到',
+            failReason: '未取到玩家输入',
+            // R3.1：失败也带 messageId + entry（保持「每条都有面板」）
+            entry: {
+              messageId: capturedMid,
+              rawInput: '',
+              cleansedText: '',
+              judgment: null,
+              diceResult: null,
+              writeBackText: '',
+              cleansed: false,
+              diag: '未取到玩家输入',
+            },
+          });
           return;
         }
         // 幂等：同一真实原话本回合已洗过 → 跳过（R1）
@@ -176,7 +195,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           writeBack: writeBackNote,
           // R3：失败也带条目（楼层内嵌层展示失败原因 + 原话）
           entry: {
-            messageId: null,
+            messageId: capturedMid,
             rawInput: last.readInput,
             cleansedText: last.readInput,
             judgment: null,

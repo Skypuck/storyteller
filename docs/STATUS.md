@@ -66,4 +66,11 @@
 1. **owner 酒馆实测验收（最终定案 ADR-020：扩展安装 + eventSource 收事件 + 时序乙）**：按 README 以 ST 扩展通道安装，发一句话 → 浮层圆点变绿并显示「清洗: 已清洗并交给主模型 N 字 · 掷 X/DC Y · 成功/失败」→ 楼层式条目（原话 + 下拉看润色后提示词/判定/掷骰）→ AI 回复与裁决一致。若事件没收到/没改写/卡住，按自检区（事件源含「SillyTavern eventSource」、状态机、每事件计数、最近 payload）定位。
 2. 里程碑 2：节奏控制器/叙事者、结构化状态改写（on_user_input / on_state_validate 钩子）、记忆 Wiki、事件/清洗链路收成插件（docs/09 §三.5）、docs/01/02 完整管线收口。
 
+## M2 上下文记忆（测试分支 feat/context-memory，进行中，main 保持可验收）
+- **配置层**：新增 `context.keepRounds`（数字 1–30，默认 5）+ `context.hideFarFloors`（开关，默认关），可调、可校验、可持久化；总数 23→25，可见 18→20（另 5 项 hidden 不变）。
+- **总结注入**：`src/bridge/summary-injector.ts`（新）——输入 = 本轮用户原话 + 本轮 AI 回复（缺一段即跳过），经 `injectPrompts` 预设槽位（`storyteller-summary`）注入，与 PROMPT_READY 的 eventData.chat 原地改写是两条通道，天然不打架；永不抛错。
+- **旧楼层隐藏（仅对模型）**：`src/bridge/context-trim.ts`（新）+ MESSAGE_SENT 同步回调；只藏 `message_id < anchorId - keepRounds + 1` 的旧楼层，**锚点本身永不隐藏**；`/hide id-id` 优先、失败回退 `setChatMessages is_hidden`；try/catch 包住、不进 await 链（时序乙/R2 不变）。
+- 排序：总结注入若挂 PROMPT_READY，走 `injectPrompts` 通道；写回仍 `preferLast` 改 eventData.chat，两者无共享可写目标。
+- `npm run check` 全绿；`npm run build` 双产物正常。
+
 

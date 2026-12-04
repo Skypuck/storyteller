@@ -55,8 +55,8 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
   it('面板可见项 = 总数 − hidden 项（口径可重算，避免数字对不上）', () => {
     const total = CONFIG_META.length;
     const hidden = CONFIG_META.filter((m) => m.hidden === true).length;
-    expect(total).toBe(23);
-    expect(total - hidden).toBe(18); // 面板可见 18 项
+    expect(total).toBe(25);
+    expect(total - hidden).toBe(20); // 面板可见 20 项
   });
 
   it('docs/11 §13.1 的参数全部在列（targetDC 已删，DC 归一到 dcByLevel）', () => {
@@ -75,12 +75,31 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
       'cleanse.enabled',
       'writeBack.enabled',
       'intercept.scope',
+      'context.keepRounds',
+      'context.hideFarFloors',
       'selfCheck.show',
       'selfCheck.lineLimit',
       'selfCheck.showProbe',
     ];
     const metaKeys = new Set(CONFIG_META.map((m) => m.key as string));
     for (const k of required) expect(metaKeys.has(k)).toBe(true);
+  });
+
+  it('context 新增项默认值（保留 5 轮 / 默认不隐藏）', () => {
+    expect(DEFAULT_CONFIG['context.keepRounds']).toBe(5);
+    expect(DEFAULT_CONFIG['context.hideFarFloors']).toBe(false);
+  });
+
+  it('context.keepRounds 越界被拒（1–30）', () => {
+    expect(StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'context.keepRounds': 0 }).success).toBe(false);
+    expect(StorytellerConfigSchema.safeParse({ ...DEFAULT_CONFIG, 'context.keepRounds': 31 }).success).toBe(false);
+  });
+
+  it('context.* 默认可见（面板可调，不标 hidden）', () => {
+    const keep = CONFIG_META.find((m) => m.key === 'context.keepRounds');
+    const hide = CONFIG_META.find((m) => m.key === 'context.hideFarFloors');
+    expect(keep?.hidden).not.toBe(true);
+    expect(hide?.hidden).not.toBe(true);
   });
 
   it('每项有 label / desc / type / default', () => {

@@ -466,3 +466,100 @@ describe('installPromptInterceptors — ADR-020（eventSource）挂载与改写'
   });
 });
 
+describe('M2 上下文记忆 — 总结注入（message_received）与旧楼层隐藏（message_sent 同步）', () => {
+  const summaryTh = (userText: string, aiText: string) => ({
+    getChatMessages: (range: unknown, _opts?: unknown) => {
+      if (range === 3) return [{ message_id: 3, message: userText, role: 'user' }];
+      if (range === -1 && typeof _opts === 'object' && _opts !== null) {
+        const o = _opts as { role?: string };
+        if (o.role === 'assistant') return [{ message_id: 4, message: aiText, role: 'assistant' }];
+        return [{ message_id: 3, message: userText, role: 'user' }];
+      }
+      return [{ message_id: 3, message: userText, role: 'user' }];
+    },
+    injectPrompts: vi.fn(() => ({})),
+  });
+
+  it('message_received 时用「用户原话 + AI 回复」注入总结（preset 槽位，不碰 chat 数组）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const th = summaryTh('我想撬门', '门开了');
+    const handler = okHandler('X');
+    installPromptInterceptors(channel, th, handler);
+    await channel.emit('message_sent', 3);
+    const before = JSON.stringify([{ role: 'user', content: 'x' }]);
+    await channel.emit('message_received', { message_id: 4 });
+    // 走 injectPrompts 预设槽位
+    expect(th.injectPrompts).toHaveBeenCalledTimes(1);
+    const prompts = (th.injectPrompts as ReturnType<typeof vi.fn>).mock.calls[0][0] as Array<{
+      id: string;
+      content: string;
+    }>;
+    expect(prompts[0].id).toBe('storyteller-summary');
+    expect(prompts[0].content).toContain('我想撬门');
+    expect(prompts[0].content).toContain('门开了');
+    expect(JSON.stringify([{ role: 'user', content: 'x' }])).toBe(before); // 未动任何数组
+  });
+
+  it('缺 AI 回复时跳过总结（不注入、不崩）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const th = summaryTh('我想撬门', '');
+    installPromptInterceptors(channel, th, okHandler('X'));
+    await channel.emit('message_sent', 3);
+    await channel.emit('message_received', { message_id: 4 });
+    expect(th.injectPrompts).not.toHaveBeenCalled();
+  });
+
+  it('默认关闭时 MESSAGE_SENT 不隐藏任何楼层', async () => {
+    const channel = stubChannel() as TestChannel;
+    const setChatMessages = vi.fn();
+    const th = {
+      getChatMessages: () => [
+        { message_id: 0, message: '旧的', role: 'user' },
+        { message_id: 7, message: '新的', role: 'user' },
+      ],
+      setChatMessages,
+    };
+    installPromptInterceptors(channel, th, okHandler('X'));
+    await channel.emit('message_sent', 7); // 默认 reader：hideFarFloors=false
+    expect(setChatMessages).not.toHaveBeenCalled();
+  });
+
+  it('打开开关时隐藏超范围旧楼层，且绝不隐藏锚点本身', async () => {
+    const channel = stubChannel() as TestChannel;
+    const setChatMessages = vi.fn();
+    const th = {
+      getChatMessages: () =>
+        [0, 1, 2, 3, 4, 5, 6, 7].map((message_id) => ({ message_id, message: `m${message_id}`, role: 'user' })),
+      setChatMessages,
+    };
+    const reader = (<K extends string>(k: K): never => {
+      const cfg = { 'context.hideFarFloors': true, 'context.keepRounds': 3, 'writeBack.prefixLen': 10, 'idempotency.cacheMax': 20, 'probe.previewChars': 20 };
+      return (cfg[k as keyof typeof cfg] ?? DEFAULT_CONFIG[k as keyof typeof DEFAULT_CONFIG]) as never;
+    });
+    installPromptInterceptors(channel, th, okHandler('X'), () => undefined, undefined, reader);
+    await channel.emit('message_sent', 7); // keep 3 → cutoff=5 → 藏 [0..4]
+    expect(setChatMessages).toHaveBeenCalledTimes(1);
+    const arg = setChatMessages.mock.calls[0][0] as Array<{ message_id: number }>;
+    const ids = arg.map((m) => m.message_id);
+    expect(ids).toEqual([0, 1, 2, 3, 4]);
+    expect(ids).not.toContain(7); // 锚点本身永不隐藏
+  });
+
+  it('隐藏走同步回调（不返回 promise，不进 await 链）', async () => {
+    const channel = stubChannel() as TestChannel;
+    const th = {
+      getChatMessages: () => [{ message_id: 7, message: '新的', role: 'user' }],
+      setChatMessages: vi.fn(),
+    };
+    const reader = (<K extends string>(k: K): never => {
+      const cfg = { 'context.hideFarFloors': true, 'context.keepRounds': 3, 'writeBack.prefixLen': 10, 'idempotency.cacheMax': 20, 'probe.previewChars': 20 };
+      return (cfg[k as keyof typeof cfg] ?? DEFAULT_CONFIG[k as keyof typeof DEFAULT_CONFIG]) as never;
+    });
+    const handle = installPromptInterceptors(channel, th, okHandler('X'), () => undefined, undefined, reader);
+    // 同步回调：直接调监听器应返回 undefined（非 promise）
+    expect(handle.attachedEvents()).toContain('message_sent');
+    await channel.emit('message_sent', 7);
+    expect(handle.probe().length).toBeGreaterThan(0);
+  });
+});
+

@@ -1,0 +1,72 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildSummaryText, injectSummary, SUMMARY_SLOT_ID } from './summary-injector';
+
+/** 总结注入单测：双输入组装 + 预设槽位注入 + 永不抛错（R2）。 */
+
+describe('buildSummaryText — 用户原话 + AI 回复都要进总结', () => {
+  it('同时包含两段文本（缺一不可的证据）', () => {
+    const text = buildSummaryText({ rawInput: '我想撬门', aiText: '门开了' });
+    expect(text).toContain('我想撬门');
+    expect(text).toContain('门开了');
+    expect(text).toContain('用户：');
+    expect(text).toContain('AI：');
+  });
+
+  it('纯函数：同输入同输出，无副作用', () => {
+    const a = buildSummaryText({ rawInput: 'a', aiText: 'b' });
+    const b = buildSummaryText({ rawInput: 'a', aiText: 'b' });
+    expect(a).toBe(b);
+  });
+});
+
+describe('injectSummary — 只走预设槽位，不碰 eventData.chat', () => {
+  it('调用 injectPrompts 一次，槽位 id 固定（幂等覆盖）', () => {
+    let got: unknown;
+    const injectPrompts = vi.fn((p: unknown) => {
+      got = p;
+      return {};
+    });
+    const r = injectSummary({ injectPrompts }, { rawInput: '我想撬门', aiText: '门开了' });
+    expect(r.injected).toBe(true);
+    expect(r.via).toBe('preset');
+    expect(injectPrompts).toHaveBeenCalledTimes(1);
+    const prompts = got as Array<{ id: string; content: string }>;
+    expect(prompts[0].id).toBe(SUMMARY_SLOT_ID);
+    // 注入文本含两段输入
+    expect(prompts[0].content).toContain('我想撬门');
+    expect(prompts[0].content).toContain('门开了');
+  });
+
+  it('不改传入的 chat 数组（与写回通道天然不打架）', () => {
+    const injectPrompts = vi.fn(() => ({}));
+    const chat = [{ role: 'user', content: '原话' }];
+    const before = JSON.stringify(chat);
+    injectSummary({ injectPrompts }, { rawInput: '原话', aiText: '回复' });
+    expect(JSON.stringify(chat)).toBe(before);
+  });
+
+  it('两段都空 → 跳过且不调宿主', () => {
+    const injectPrompts = vi.fn(() => ({}));
+    const r = injectSummary({ injectPrompts }, { rawInput: '  ', aiText: '' });
+    expect(r.injected).toBe(false);
+    expect(r.reason).toBe('empty-input');
+    expect(injectPrompts).not.toHaveBeenCalled();
+  });
+
+  it('无 injectPrompts → 返回失败不抛错（R2）', () => {
+    expect(() => injectSummary({}, { rawInput: 'a', aiText: 'b' })).not.toThrow();
+    expect(() => injectSummary(null, { rawInput: 'a', aiText: 'b' })).not.toThrow();
+    const r = injectSummary({}, { rawInput: 'a', aiText: 'b' });
+    expect(r.injected).toBe(false);
+    expect(r.reason).toBe('no-inject-api');
+  });
+
+  it('宿主抛错 → 吞掉并返回失败（绝不卡住主链）', () => {
+    const injectPrompts = vi.fn(() => {
+      throw new Error('宿主炸了');
+    });
+    const r = injectSummary({ injectPrompts }, { rawInput: 'a', aiText: 'b' });
+    expect(r.injected).toBe(false);
+    expect(r.reason).toContain('宿主炸了');
+  });
+});

@@ -69,6 +69,12 @@ export const StorytellerConfigSchema = z.object({
   /** 拦截范围：all = 全拦；nonTrivial = 只拦有难度消息。 */
   'intercept.scope': z.enum(['all', 'nonTrivial']),
 
+  /* ---- 上下文记忆（context.*，M2 预留：总结注入 + 旧楼层隐藏） ---- */
+  /** 主会话保留最近 N 轮原文（总结与隐藏的窗口）。 */
+  'context.keepRounds': z.number().int().min(1).max(30),
+  /** 是否隐藏过远旧楼层（默认关；只对模型隐藏，UI 仍可见）。 */
+  'context.hideFarFloors': z.boolean(),
+
   /* ---- 16-18 自检面 ---- */
   /** 自检区是否显示。 */
   'selfCheck.show': z.boolean(),
@@ -115,6 +121,9 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
 
   'writeBack.enabled': true,
   'intercept.scope': 'all',
+
+  'context.keepRounds': 5,
+  'context.hideFarFloors': false,
 
   'selfCheck.show': true,
   'selfCheck.lineLimit': 6,
@@ -173,6 +182,9 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
 
   { key: 'writeBack.enabled', label: '启用写回', type: 'boolean', default: true, desc: '关闭后只观测/只展示' },
   { key: 'intercept.scope', label: '拦截范围', type: 'enum', default: 'all', options: ['all', 'nonTrivial'], desc: '全拦 / 只拦有难度消息' },
+
+  { key: 'context.keepRounds', label: '保留轮数', type: 'number', default: 5, min: 1, max: 30, desc: '主会话保留最近 N 轮原文（总结与隐藏的窗口）' },
+  { key: 'context.hideFarFloors', label: '隐藏旧楼层（仅对模型）', type: 'boolean', default: false, desc: '打开后隐藏超范围的旧楼层；只对主模型隐藏，用户界面仍可见' },
 
   { key: 'selfCheck.show', label: '显示自检区', type: 'boolean', default: true, desc: '关 = 不显示自检面板' },
   { key: 'selfCheck.lineLimit', label: '自检行数上限', type: 'number', default: 6, min: 3, max: 20, desc: '防条目膨胀' },

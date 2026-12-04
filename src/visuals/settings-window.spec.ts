@@ -23,6 +23,10 @@ describe('PANEL_FIELDS — 中文人话标签（R4.5）', () => {
     expect(keys).toContain('selfCheck.show');
     expect(keys).toContain('selfCheck.lineLimit');
     expect(keys).toContain('selfCheck.showProbe');
+    expect(keys).toContain('context.keepRounds');
+    expect(keys).toContain('context.hideFarFloors');
+    expect(keys).toContain('context.keepRounds');
+    expect(keys).toContain('context.hideFarFloors');
   });
 
   it('数值项都有范围（R4.2 校验依据）', () => {

@@ -26,6 +26,8 @@
 import { EVENTS } from './events';
 import type { EventChannel } from './channel-types';
 import { DEFAULT_CONFIG, type StorytellerConfig } from '../config/settings';
+import { hideOldFloors } from './context-trim';
+import { injectSummary, readSummaryInputs } from './summary-injector';
 import {
   findWriteBackIndex,
   messageText,
@@ -325,6 +327,20 @@ export function installPromptInterceptors(
     lastSentChatId = id ?? -1;
     // S5：有编排器时同步告知锚点（P0 只转发，编排器自己管捕获）。
     if (orchestrator) orchestrator.setAnchor(lastSentChatId);
+    // 上下文裁剪（M2）：开关默认关；打开时隐藏超范围旧楼层。
+    // 同步执行、不进 await 链；try/catch 包住，失败跳过（R2）；绝不隐藏锚点本身。
+    try {
+      if (config('context.hideFarFloors') === true) {
+        const keep = config('context.keepRounds');
+        const trimHost = th as unknown as Parameters<typeof hideOldFloors>[0];
+        const r = hideOldFloors(trimHost, lastSentChatId, typeof keep === 'number' ? keep : 5);
+        if (!r.skipped) {
+          record(EVENTS.MESSAGE_SENT, `上下文裁剪：已隐藏 ${r.hidden} 条旧楼层（保留最近 ${typeof keep === 'number' ? keep : 5} 轮）`);
+        }
+      }
+    } catch {
+      /* 隐藏失败直接跳过，不影响主链 */
+    }
     record(
       EVENTS.MESSAGE_SENT,
       id !== null
@@ -358,7 +374,35 @@ export function installPromptInterceptors(
     record(EVENTS.GENERATE_AFTER_DATA, `观测（不写回）：prompt 数组 ${arrayShape(data.prompt)}`);
   });
 
-  // ④ 命令后生成前（观测；不返回 promise）
+  // ④ AI 回复到达 —— **总结注入（无损先行）**：用「本轮用户原话 + 本轮 AI 回复」组总结，
+  //   经 injectPrompts 预设槽位注入（与 PROMPT_READY 的 eventData.chat 原地改写是两条通道，
+  //   目标不同 → 无论挂载顺序如何都不会互相覆盖）。
+  //   同步执行、不返回 promise（不进 await 链）；try/catch 包住，失败跳过（R2）。
+  attach(EVENTS.MESSAGE_RECEIVED, () => {
+    try {
+      const chatHost = th as unknown as Parameters<typeof readSummaryInputs>[0];
+      const { rawInput, aiText } = readSummaryInputs(chatHost, lastSentChatId);
+      if (!rawInput || !aiText) {
+        record(EVENTS.MESSAGE_RECEIVED, '缺少用户原文或 AI 回复，跳过总结');
+        return;
+      }
+      const summaryHost = th as unknown as Parameters<typeof injectSummary>[0];
+      const r = injectSummary(
+        summaryHost,
+        { messageId: lastSentChatId, rawInput, aiText, createdAt: Date.now(), source: 'user+ai' },
+      );
+      record(
+        EVENTS.MESSAGE_RECEIVED,
+        r.injected
+          ? `已注入总结（preset 槽位「storyteller-summary」）：『${rawInput.slice(0, 12)}…』+『${aiText.slice(0, 12)}…』`
+          : `总结未注入（${r.reason ?? '未知'}）`,
+      );
+    } catch (err) {
+      record(EVENTS.MESSAGE_RECEIVED, `总结注入异常，已跳过：${String(err)}`);
+    }
+  });
+
+  // ⑤ 命令后生成前（观测；不返回 promise）
   attach(EVENTS.GENERATION_AFTER_COMMANDS, (payload) => {
     const option = payload as { quiet_prompt?: unknown } | null;
     const quiet = typeof option?.quiet_prompt === 'string' ? (option.quiet_prompt as string) : '';

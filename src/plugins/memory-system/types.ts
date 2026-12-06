@@ -174,3 +174,21 @@ export const MemoryTableRowSchema = z.union([
   StoryTrackerRecordSchema,
 ]);
 export type MemoryTableRow = z.infer<typeof MemoryTableRowSchema>;
+
+// Recall (M2-T2): deterministic recall contract (pure data, Zod-validated).
+// Dual-track recall feeds refinePrompt as optional recallContext (string[]).
+// No storage / Dexie / vector here - retriever takes caller-supplied rows.
+export const RecallQuerySchema = z.object({
+  rawInput: z.string().min(1).max(2000),
+  topN: z.number().int().min(1).max(10).default(3),
+  maxChars: z.number().int().min(100).max(2000).default(800),
+});
+export type RecallQuery = z.infer<typeof RecallQuerySchema>;
+export const RecallHitSchema = z.object({
+  table: MemoryTableNameSchema,
+  rowId: z.string().min(1).max(80),
+  wikiRef: WikiRefSchema,
+  snippet: z.string().min(1).max(500),
+  score: z.number(),
+});
+export type RecallHit = z.infer<typeof RecallHitSchema>;

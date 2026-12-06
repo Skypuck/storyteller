@@ -33,9 +33,9 @@
      证据：`kernel/refine-prompt.ts:162` `targetDC: judgment.targetDC`；`pipeline/types.ts:34` `targetDC: z.number().int().min(1).max(20)`（`CleansedJudgmentFromLlmSchema` 必填）；`pipeline/parse/index.ts:65-70` 校验不过即 `ParseError`。
    - **`params.targetDC` 现状：彻底闲置**（`refine-prompt.ts:50` 声明，全文件无 `params.targetDC` 使用）。它由 `main.ts` 用 `targetDCFor(configPort.all())`（= `dcByLevel[levelKey(level)]`）传入，但**从未被读取**。
    - **因此：配置 `difficulty.dcByLevel` 目前对真实掷骰无任何影响**（仅用于 UI 展示与自检的 `liveConfig.targetDC`）。
-   - **✅ 最终定案（owner 2026-12-05 拍板）**：**`targetDC` 由清洗判定给出；`dcByLevel` 为预留配置项，当前不参与掷骰。** 为避免用户误以为调了有效，该配置已标 `hidden: true`（面板不展示）、配置能力保留——将来若改「偏移量模式」（`实际 DC = judgment.targetDC + 档位修正`）可直接启用。**这不是缺陷，是已拍板的设计。**
+   - **✅ 最终定案（owner 2026-12-05 拍板）**：**`targetDC` 由清洗判定给出；`dcByLevel` 为预留配置项，当前不参与掷骰。** 为避免用户误以为调了有效，该配置已标 `hidden: true`（面板不展示）、配置能力保留——将来若改「偏移量模式」（`实际 DC = judgment.targetDC + 档位修正`）可直接启用，**但启用时默认修正必须为 0**（不改变现有行为）。**这不是缺陷，是已拍板的设计。**
    - **优劣势优先级（Linger 裁定）**：`advantageState` 以清洗判定产出为准；仅当判定未给出有效值时，才用配置 `d20.advantageRule` 兜底（配置绝不覆盖判定）。
-   - **DC 无随机成分**：`targetDC` 全程无数值浮动（无 ±2、无 jitter）；唯一随机性来自掷骰本身（`rollD20` 的 `rng()`）。若 owner 要「DC 带随机浮动」，那是**待补功能**。
+   - **DC 无随机成分**：`targetDC` 全程无数值浮动（无 ±2、无 jitter）；唯一随机性来自掷骰本身（`rollD20` 的 `rng()`）。**owner 2026-12-05 拍板：暂不做「DC 随机幅度」（「先不做，等基础稳定」）**。
    - 输出：`success (boolean)`、`delta (number)`、`finalRoll (number)`、`critType ('none'|'nat20'|'nat1')`。
 
 2b. **三档难度的实际差异表（2026-12-05 逐行核实 `d20.ts`）**：
@@ -122,3 +122,12 @@
 3. **已删除项**（docs/09 §5.2）：恒 true 的「助手：有/无」；不进 UI 的 50 条探针日志；「事件注册结果」不再污染「最近一次事件收到」行。
 
 
+
+## M2-T2 recall + self-check fixes (2026-12-06, branch feat/context-memory)
+- **Recall contract (pure data, Zod)**: `RecallQuery{rawInput, topN=3, maxChars=800}` / `RecallHit{table,rowId,wikiRef,snippet<=500,score}` in `src/plugins/memory-system/types.ts` (reuses T1 tables, no new storage).
+- **Deterministic retriever**: `src/plugins/memory-system/retriever.ts` — char-overlap scoring, TopN + maxChars budget (lowest relevance cut first), per-snippet cap 500, no-match returns [] (R2 passthrough). No Dexie / no vector.
+- **Kernel (shape only, 5 steps untouched)**: `RefineParams.recallContext?: string[]`; `buildCleanseUserPrompt(rawInput, recall?)` appends recall block; both cleanse-session passthrough. Missing recall = legacy single-input behavior.
+- **Config entries**: `memory.recall.enabled(true)` / `topN(3, 1-10)` / `maxChars(800, 100-2000)` / `embeddingModel('')` — empty = deterministic; non-empty = passthrough for future vector sorter (no local vector lib). Totals: 29 config items, 24 visible.
+- **Probe guard (fix 1)**: `src/bridge/probe-merge.ts mergeProbeValues` — probe wins only when non-empty; orchestrator onState values survive built-in idle probe overwrite. Wired in `main.ts` prompt_ready/generate_after_data sync.
+- **Summary status (fix 2)**: `formatSummaryStatus(inputs, result)` + `SelfCheckState.lastSummary` + overlay line (injected N+M chars / skip reason with counts). hide/is_system untouched.
+- **Kept**: main branch untouched; hide untouched; refinePrompt 5 steps + timing乙 untouched; bridge stays adapter-only.

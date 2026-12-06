@@ -51,6 +51,8 @@ export interface CleanseSessionOptions {
   temperature?: number | null;
   /** 优劣势兜底（配置 `d20.advantageRule`）：仅当判定未给出有效值时使用。 */
   defaultAdvantageState?: 'normal' | 'advantage' | 'disadvantage';
+  /** recall (optional, passthrough to kernel). */
+  recallContext?: string[];
 }
 
 /** 清洗会话产出（保持旧结构，调用方零改动）。 */
@@ -109,6 +111,7 @@ export async function runCleansingSession(
         d20Rules: options.d20Rules,
         defaultAdvantageState: options.defaultAdvantageState,
         maxChatHistory: options.maxChatHistory,
+        recallContext: options.recallContext,
         temperature: options.temperature,
         customApi: options.customApi,
       },

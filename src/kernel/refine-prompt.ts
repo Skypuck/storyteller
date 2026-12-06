@@ -61,6 +61,8 @@ export interface RefineParams {
   temperature?: number | null;
   /** 自定义模型 api（配置 cleanse.model 非空时由调用方构造）。 */
   customApi?: Record<string, unknown>;
+  /** 召回上下文（可选，双轨召回 TopN 文本；缺省=老单输入直通）。 */
+  recallContext?: string[];
 }
 
 /** 内核产物：修剪后的判定 + 工具链结果 + 有效提示词。 */
@@ -119,13 +121,13 @@ export async function refinePrompt(
 
   // ② 推理 + 小会话：组装清洗提示词，跑静默独立会话
   const config: GenerateRawConfigLike = {
-    user_input: buildCleanseUserPrompt(rawInput),
+    user_input: buildCleanseUserPrompt(rawInput, params.recallContext),
     should_silence: true,
     should_stream: false,
     max_chat_history: params.maxChatHistory ?? 0,
     ordered_prompts: [
       { role: 'system', content: CLEANSE_SYSTEM_PROMPT },
-      { role: 'user', content: buildCleanseUserPrompt(rawInput) },
+      { role: 'user', content: buildCleanseUserPrompt(rawInput, params.recallContext) },
     ],
   };
   if (params.customApi) config.custom_api = params.customApi;

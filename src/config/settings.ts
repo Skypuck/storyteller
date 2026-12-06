@@ -75,6 +75,13 @@ export const StorytellerConfigSchema = z.object({
   /** 是否隐藏过远旧楼层（默认关；只对模型隐藏，UI 仍可见）。 */
   'context.hideFarFloors': z.boolean(),
 
+  /* ---- M2-T2 recall (deterministic first, embedding later) ---- */
+  'memory.recall.enabled': z.boolean(),
+  'memory.recall.topN': z.number().int().min(1).max(10),
+  'memory.recall.maxChars': z.number().int().min(100).max(2000),
+  /** embedding model entry: empty = deterministic; non-empty = passthrough for future vector sorter (no local vector lib). */
+  'memory.recall.embeddingModel': z.string(),
+
   /* ---- 16-18 自检面 ---- */
   /** 自检区是否显示。 */
   'selfCheck.show': z.boolean(),
@@ -124,6 +131,11 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
 
   'context.keepRounds': 5,
   'context.hideFarFloors': false,
+
+  'memory.recall.enabled': true,
+  'memory.recall.topN': 3,
+  'memory.recall.maxChars': 800,
+  'memory.recall.embeddingModel': '',
 
   'selfCheck.show': true,
   'selfCheck.lineLimit': 6,
@@ -185,6 +197,11 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
 
   { key: 'context.keepRounds', label: '保留轮数', type: 'number', default: 5, min: 1, max: 30, desc: '主会话保留最近 N 轮原文（总结与隐藏的窗口）' },
   { key: 'context.hideFarFloors', label: '隐藏旧楼层（仅对模型）', type: 'boolean', default: false, desc: '打开后隐藏超范围的旧楼层；只对主模型隐藏，用户界面仍可见' },
+
+  { key: 'memory.recall.enabled', label: 'recall', type: 'boolean', default: true, desc: 'recall switch' },
+  { key: 'memory.recall.topN', label: 'recall TopN', type: 'number', default: 3, min: 1, max: 10, desc: 'recall TopN' },
+  { key: 'memory.recall.maxChars', label: 'recall budget', type: 'number', default: 800, min: 100, max: 2000, desc: 'recall char budget' },
+  { key: 'memory.recall.embeddingModel', label: 'embedding model', type: 'string', default: '', desc: 'empty=deterministic; non-empty=passthrough' },
 
   { key: 'selfCheck.show', label: '显示自检区', type: 'boolean', default: true, desc: '关 = 不显示自检面板' },
   { key: 'selfCheck.lineLimit', label: '自检行数上限', type: 'number', default: 6, min: 3, max: 20, desc: '防条目膨胀' },

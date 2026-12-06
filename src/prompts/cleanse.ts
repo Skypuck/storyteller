@@ -28,8 +28,9 @@ export const CLEANSE_SYSTEM_PROMPT = [
 ].join('\n');
 
 /** 组装清洗会话的用户消息（把原始输入交给独立会话）。 */
-export function buildCleanseUserPrompt(rawInput: string): string {
-  return `玩家输入：\n"""\n${rawInput}\n"""\n\n请输出 JSON。`;
+export function buildCleanseUserPrompt(rawInput: string, recallContext?: string[]): string {
+  const recallBlock = recallContext && recallContext.length > 0 ? `召回记忆（供判定参考，不要重写故事）：\n${recallContext.map((r, i) => `- [${i + 1}] ${r}`).join("\n")}\n` : "";
+  return `玩家输入：\n"""\n${rawInput}\n"""\n${recallBlock}\n请输出 JSON。`;
 }
 
 /** 组装写回主模型的最终文本（清洗文本 + 已定裁决，主模型必须遵守）。 */

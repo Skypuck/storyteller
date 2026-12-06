@@ -74,3 +74,8 @@
 - `npm run check` 全绿；`npm run build` 双产物正常。
 
 
+
+## M2 update 2026-12-06 (feat/context-memory, owner-approved)
+- **fix 1/2 landed (a7dbd9c)**: probe non-empty guard + summary status line; hide untouched. check green at commit time.
+- **T2 recall landed (pending commit below)**: retriever + RecallQuery/Hit + RefineParams.recallContext + cleanse prompt assembly + cleanse-session passthrough + memory.recall.* x4. hide/main/5-step/timing乙 untouched.
+- **Verify**: `npm run check` 16 files / 211 tests green; `npm run build` dual bundle OK (dist 109.26kB, ext 109.29kB, root index.js regenerated).

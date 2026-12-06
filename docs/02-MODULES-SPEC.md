@@ -124,10 +124,7 @@
 
 
 ## M2-T2 recall + self-check fixes (2026-12-06, branch feat/context-memory)
-- **Recall contract (pure data, Zod)**: `RecallQuery{rawInput, topN=3, maxChars=800}` / `RecallHit{table,rowId,wikiRef,snippet<=500,score}` in `src/plugins/memory-system/types.ts` (reuses T1 tables, no new storage).
-- **Deterministic retriever**: `src/plugins/memory-system/retriever.ts` — char-overlap scoring, TopN + maxChars budget (lowest relevance cut first), per-snippet cap 500, no-match returns [] (R2 passthrough). No Dexie / no vector.
-- **Kernel (shape only, 5 steps untouched)**: `RefineParams.recallContext?: string[]`; `buildCleanseUserPrompt(rawInput, recall?)` appends recall block; both cleanse-session passthrough. Missing recall = legacy single-input behavior.
-- **Config entries**: `memory.recall.enabled(true)` / `topN(3, 1-10)` / `maxChars(800, 100-2000)` / `embeddingModel('')` — empty = deterministic; non-empty = passthrough for future vector sorter (no local vector lib). Totals: 29 config items, 24 visible.
-- **Probe guard (fix 1)**: `src/bridge/probe-merge.ts mergeProbeValues` — probe wins only when non-empty; orchestrator onState values survive built-in idle probe overwrite. Wired in `main.ts` prompt_ready/generate_after_data sync.
-- **Summary status (fix 2)**: `formatSummaryStatus(inputs, result)` + `SelfCheckState.lastSummary` + overlay line (injected N+M chars / skip reason with counts). hide/is_system untouched.
-- **Kept**: main branch untouched; hide untouched; refinePrompt 5 steps + timing乙 untouched; bridge stays adapter-only.
+> Rework 2026-12-06 (Reviewer verdict): summary wired in main, dual-track recall, Chinese labels.
+- **Summary wiring (rework-1)**: `GENERATION_ENDED` listener in `src/bridge/main.ts` runs `readSummaryInputs(th, null)` + `injectSummary` + `formatSummaryStatus` (R2: never throws, off the await chain), writes `SelfCheckState.lastSummary`, refreshes overlay via `refreshOverlay()` (status preserved). Fires when user-text + AI-reply pairing is complete. Host interfaces in `summary-injector.ts` index `TavernHelperLike` so `th` passes directly.
+- **Dual-track recall (rework-2)**: `retrieveDualTrack(tables, wikis, {tableTopN=4, wikiTopN=2, maxChars=800})` — table path Top3-5 (hard state) + wiki path Top2-3 (facts), shared budget, over-budget trims lowest-score WIKI snippets first (owner-approved). `formatRecallContext` emits tables-first string[] for `RefineParams.recallContext`. Single-list `retrieveRecall` kept.
+- **Config (rework-3)**: `memory.recall.*` x5 with Chinese labels — enabled / topN(tables) / wikiTopN / maxChars / embeddingModel('' = deterministic). Totals: 30 items, 25 visible. Setting `topN` applies to the table path.

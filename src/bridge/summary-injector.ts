@@ -1,3 +1,4 @@
+import type { TavernHelperLike } from './tavern';
 /**
  * ============================================================================
  * 总结注入（无损先行）— src/bridge/summary-injector.ts
@@ -17,15 +18,12 @@
 
 /** 最小宿主能力：只需 injectPrompts（结构化类型，调用方传入 th 即可）。 */
 export interface SummaryHost {
-  injectPrompts?: (prompts: unknown[], options?: unknown) => unknown;
+  injectPrompts?: TavernHelperLike['injectPrompts'];
 }
 
 /** 读楼层能力（结构化注入，不依赖 TavernHelper 全量类型）。 */
 export interface SummaryChatHost {
-  getChatMessages?: (
-    range: unknown,
-    options?: { role?: string; hide_state?: string },
-  ) => Array<{ message_id: number; role?: string; message?: string; mes?: string; is_hidden?: boolean }>;
+  getChatMessages?: TavernHelperLike['getChatMessages'];
 }
 
 /** 总结输入对：本轮用户原话 + 本轮 AI 回复（缺一段即跳过，不猜）。 */

@@ -79,3 +79,9 @@
 - **fix 1/2 landed (a7dbd9c)**: probe non-empty guard + summary status line; hide untouched. check green at commit time.
 - **T2 recall landed (pending commit below)**: retriever + RecallQuery/Hit + RefineParams.recallContext + cleanse prompt assembly + cleanse-session passthrough + memory.recall.* x4. hide/main/5-step/timing乙 untouched.
 - **Verify**: `npm run check` 16 files / 211 tests green; `npm run build` dual bundle OK (dist 109.26kB, ext 109.29kB, root index.js regenerated).
+
+## M2 rework 2026-12-06 (Reviewer不合格返工， branch feat/context-memory)
+- **返工1**: main GENERATION_ENDED 接线 lastSummary（配对完整才总结，R2 不进 await 链）+ refreshOverlay 保状态重绘。
+- **返工2**: 双轨召回 retrieveDualTrack（表格Top3-5 + Wiki Top2-3，超限先截低分 Wiki 保硬状态，owner 已定）。
+- **返工3**: memory.recall.* x5 中文 label（30 项 / 25 可见）。
+- **Verify**: `npm run check` 16 files / 215 tests green; `npm run build` dual OK (dist 110.27kB, root index.js regenerated).

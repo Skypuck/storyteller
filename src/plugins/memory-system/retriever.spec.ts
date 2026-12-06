@@ -41,3 +41,45 @@ describe('retrieveRecall - TopN + budget', () => {
     expect(() => retrieveRecall(cands, { rawInput: '', topN: 3, maxChars: 800 })).toThrow();
   });
 });
+
+describe('retrieveDualTrack - tables + wikis two paths', () => {
+  it('picks table and wiki hits separately', async () => {
+    const m = await import('./retriever');
+    const tables = [
+      { table: 'world_info' as const, rowId: 'w1', wikiRef: 'e1', text: 'qingzhou破庙夜战' },
+      { table: 'resource_inventory' as const, rowId: 'r1', wikiRef: 'e1', text: 'jinchuang药2' },
+    ];
+    const wikis = [
+      { table: 'world_info' as const, rowId: 'x1', wikiRef: 'e1', text: 'pozhan夜战击退shan贼' },
+    ];
+    const res = m.retrieveDualTrack(tables, wikis, { rawInput: 'pozhan夜战', tableTopN: 4, wikiTopN: 2, maxChars: 800 });
+    expect(res.tables.length).toBeGreaterThan(0);
+    expect(res.wikis.length).toBeGreaterThan(0);
+  });
+  it('over-budget trims wikis first, tables preserved', async () => {
+    const m = await import('./retriever');
+    const tables = [{ table: 'world_info' as const, rowId: 'w1', wikiRef: 'e1', text: 'hardstate' }];
+    const wikis = [
+      { table: 'world_info' as const, rowId: 'x1', wikiRef: 'e1', text: 'hardstate' + 'w'.repeat(600) },
+      { table: 'world_info' as const, rowId: 'x2', wikiRef: 'e1', text: 'hardstate' + 'v'.repeat(600) },
+    ];
+    const res = m.retrieveDualTrack(tables, wikis, { rawInput: 'hardstate', tableTopN: 4, wikiTopN: 2, maxChars: 300 });
+    expect(res.tables.length).toBe(1);
+    const total = [...res.tables, ...res.wikis].reduce((n, h) => n + h.snippet.length, 0);
+    expect(total).toBeLessThanOrEqual(301);
+  });
+  it('formatRecallContext puts tables first', async () => {
+    const m = await import('./retriever');
+    const out = m.formatRecallContext({
+      tables: [{ table: 'world_info', rowId: 'w1', wikiRef: 'e1', snippet: 's1', score: 2 }],
+      wikis: [{ table: 'world_info', rowId: 'x1', wikiRef: 'e1', snippet: 's2', score: 9 }],
+    });
+    expect(out[0]).toContain('w1');
+    expect(out[1]).toContain('e1');
+  });
+  it('empty both paths returns empty lists', async () => {
+    const m = await import('./retriever');
+    const res = m.retrieveDualTrack([], [], { rawInput: 'abc', tableTopN: 4, wikiTopN: 2, maxChars: 800 });
+    expect(res).toEqual({ tables: [], wikis: [] });
+  });
+});

@@ -26,6 +26,7 @@ import { createOrchestrator } from './orchestrator';
 import { createInputSource, describeSource } from './input-source';
 import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
 import { mergeProbeValues } from './probe-merge';
+import { formatSummaryStatus, injectSummary, readSummaryInputs } from './summary-injector';
 
 /**
  * ============================================================================
@@ -228,6 +229,15 @@ export function startStorytellerBridge(
       readConfig('selfCheck.show'),
       readConfig('selfCheck.lineLimit'),
       readConfig('selfCheck.showProbe'),
+    );
+  };
+
+  /** 按当前清洗状态重绘浮层（总结接线后刷新自检区用，不改变状态机）。 */
+  const refreshOverlay = (): void => {
+    renderOverlayNow(
+      cleanseStatus.ok === null ? 'idle' : cleanseStatus.ok ? 'done' : 'error',
+      null,
+      cleanseStatus.ok === null ? '待机，发送消息开始清洗' : cleanseStatus.ok ? '清洗完成，已交给主模型' : '清洗失败，已放行原输入',
     );
   };
 
@@ -537,6 +547,17 @@ export function startStorytellerBridge(
   });
   channel.on(EVENTS.GENERATION_ENDED, () => {
     streaming = false;
+  });
+
+  // summary wiring (rework-1)
+  channel.on(EVENTS.GENERATION_ENDED, () => {
+    try {
+      const inputs = readSummaryInputs(th, null);
+      const result = injectSummary(th, { rawInput: inputs.rawInput, aiText: inputs.aiText, createdAt: Date.now(), source: 'user+ai' });
+      selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(inputs, result) };
+      refreshOverlay();
+    } catch {
+    }
   });
 
   /** R3 持久化恢复：从 message.extra.storyteller 读回条目（刷新/切聊天后）。 */

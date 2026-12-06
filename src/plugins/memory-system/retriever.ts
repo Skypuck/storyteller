@@ -5,6 +5,7 @@
  * config entry (memory.recall.embeddingModel) only swaps the sorter later.
  * Failure contract (R2): empty query or no match returns [] (caller passes through).
  */
+import { z } from 'zod';
 import { RecallHit, RecallHitSchema, RecallQuery, RecallQuerySchema } from './types';
 /** Minimal candidate view (caller maps table rows / wiki entries into this). */
 export interface RecallCandidate {
@@ -71,4 +72,56 @@ export function retrieveRecall(candidates: RecallCandidate[], query: RecallQuery
     }),
   );
   return hits;
+}
+
+// Dual-track recall (rework-2): tables Top3-5 (hard state) + wikis Top2-3 (facts).
+// Shared maxChars budget; over-budget trims lowest-score WIKI snippets first (owner-approved priority).
+export const DualRecallQuerySchema = z.object({
+  rawInput: z.string().min(1).max(2000),
+  tableTopN: z.number().int().min(1).max(10).default(4),
+  wikiTopN: z.number().int().min(1).max(5).default(2),
+  maxChars: z.number().int().min(100).max(2000).default(800),
+});
+export type DualRecallQuery = z.infer<typeof DualRecallQuerySchema>;
+
+export const DualRecallResultSchema = z.object({
+  tables: z.array(RecallHitSchema),
+  wikis: z.array(RecallHitSchema),
+});
+export type DualRecallResult = z.infer<typeof DualRecallResultSchema>;
+function pickTop(cands: RecallCandidate[], raw: string, topN: number): { c: RecallCandidate; score: number; snippet: string }[] {
+  const cap = (t: string): string => (t.length > 500 ? t.slice(0, 499).trimEnd() + '\u2026' : t);
+  return cands
+    .filter((c) => typeof c.text === 'string' && c.text.trim().length > 0)
+    .map((c) => ({ c, score: scoreCandidate(raw, c.text) }))
+    .filter((s) => s.score > 0)
+    .sort((a, b) => (b.score - a.score) || (a.c.rowId < b.c.rowId ? -1 : 1))
+    .slice(0, topN)
+    .map((s) => ({ c: s.c, score: s.score, snippet: cap(s.c.text.trim()) }));
+}
+export function retrieveDualTrack(tables: RecallCandidate[], wikis: RecallCandidate[], query: DualRecallQuery): DualRecallResult {
+  const q = DualRecallQuerySchema.parse(query);
+  const tp = pickTop(tables, q.rawInput, q.tableTopN);
+  const wp = pickTop(wikis, q.rawInput, q.wikiTopN);
+  const totalOf = (): number => tp.reduce((n, s) => n + s.snippet.length, 0) + wp.reduce((n, s) => n + s.snippet.length, 0);
+  let guard = 0;
+  while (totalOf() > q.maxChars && guard++ < 50) {
+    const over = totalOf() - q.maxChars;
+    const victim = wp.length > 0 ? wp[wp.length - 1] : tp[tp.length - 1];
+    if (!victim) break;
+    if (victim.snippet.length <= over) {
+      const arr = wp.length > 0 ? wp : tp;
+      arr.pop();
+    } else {
+      victim.snippet = victim.snippet.slice(0, victim.snippet.length - over - 1).trimEnd() + '\u2026';
+    }
+  }
+  const toHit = (s: { c: RecallCandidate; score: number; snippet: string }): RecallHit =>
+    RecallHitSchema.parse({ table: s.c.table, rowId: s.c.rowId, wikiRef: s.c.wikiRef, snippet: s.snippet, score: s.score });
+  return DualRecallResultSchema.parse({ tables: tp.map(toHit), wikis: wp.map(toHit) });
+}
+export function formatRecallContext(res: DualRecallResult): string[] {
+  const t = res.tables.map((h) => '[' + h.table + '/' + h.rowId + '] ' + h.snippet);
+  const w = res.wikis.map((h) => '[' + h.wikiRef + '] ' + h.snippet);
+  return [...t, ...w];
 }

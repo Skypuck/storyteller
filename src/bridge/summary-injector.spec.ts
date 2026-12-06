@@ -70,3 +70,21 @@ describe('injectSummary — 只走预设槽位，不碰 eventData.chat', () => {
     expect(r.reason).toContain('宿主炸了');
   });
 });
+
+describe('formatSummaryStatus - summary status line (fix 2)', () => {
+  it('injected shows char counts', async () => {
+    const m = await import('./summary-injector');
+    const s = m.formatSummaryStatus({ rawInput: 'hello world!', aiText: 'ok reply' }, { injected: true, via: 'preset', preview: 'abc' });
+    expect(s).toContain('12+8');
+  });
+  it('empty-input shows skip with counts', async () => {
+    const m = await import('./summary-injector');
+    const s = m.formatSummaryStatus({ rawInput: '', aiText: '' }, { injected: false, via: 'preset', reason: 'empty-input' });
+    expect(s).toContain('0');
+  });
+  it('no-inject-api shows skip', async () => {
+    const m = await import('./summary-injector');
+    const s = m.formatSummaryStatus({ rawInput: 'ab', aiText: '' }, { injected: false, via: 'preset', reason: 'no-inject-api' });
+    expect(s).toContain('2');
+  });
+});

@@ -25,6 +25,7 @@ import { createEventSourceChannel } from './channel-eventsource';
 import { createOrchestrator } from './orchestrator';
 import { createInputSource, describeSource } from './input-source';
 import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
+import { mergeProbeValues } from './probe-merge';
 
 /**
  * ============================================================================
@@ -422,11 +423,23 @@ export function startStorytellerBridge(
       bumpEvent(rec.event, rec.detail);
       // 取证：把最近一次实际读到的用户输入同步进自检区。
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data') {
+        const merged = mergeProbeValues(
+          {
+            input: selfCheck.lastReadInput ?? '',
+            source: selfCheck.lastReadSource ?? '',
+            writeBack: selfCheck.lastWriteBack ?? '',
+          },
+          {
+            input: intercept?.lastReadInput() ?? '',
+            source: intercept?.lastReadSource() ?? '',
+            writeBack: intercept?.lastWriteBack() ?? '',
+          },
+        );
         selfCheck = {
           ...selfCheck,
-          lastReadInput: intercept?.lastReadInput() ?? '',
-          lastReadSource: intercept?.lastReadSource() ?? '',
-          lastWriteBack: intercept?.lastWriteBack() ?? '',
+          lastReadInput: merged.input,
+          lastReadSource: merged.source,
+          lastWriteBack: merged.writeBack,
         };
       }
       if (rec.event === 'chat_completion_prompt_ready' || rec.event === 'generate_after_data' || rec.event === 'message_sent') {

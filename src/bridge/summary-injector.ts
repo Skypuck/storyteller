@@ -151,3 +151,22 @@ export function injectSummary(
     };
   }
 }
+
+/**
+ * 总结状态行（纯函数，可单测，fix 2）——
+ * 把跳过原因结构化，自检区一行可见。
+ * - 已注入：“已注入总结 12+18字”（后续可带锚点号）
+ * - 跳过：“跳过：缺XX（用户原话N字/AI回复M字）”
+ */
+export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInjectResult): string {
+  const rawLen = inputs.rawInput.trim().length;
+  const aiLen = inputs.aiText.trim().length;
+  if (result.injected) {
+    const prev = result.preview ? ` · ${result.preview.slice(0, 20)}` : '';
+    return `已注入总结 ${rawLen}+${aiLen}字${prev}`;
+  }
+  const reason = result.reason ?? 'unknown';
+  if (reason === 'empty-input') return `跳过：缺输入（用户原话${rawLen}字/AI回复${aiLen}字）`;
+  if (reason === 'no-inject-api') return `跳过：无注入API（用户原话${rawLen}字/AI回复${aiLen}字）`;
+  return `跳过：${reason}（用户原话${rawLen}字/AI回复${aiLen}字）`;
+}

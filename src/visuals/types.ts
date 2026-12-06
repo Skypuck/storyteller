@@ -61,6 +61,8 @@ export interface SelfCheckState {
   lastReadSource?: string;
   /** 最近一次写回状态（「命中 #id」/「未定位到写回目标，已直通」）。 */
   lastWriteBack?: string;
+  /** 总结状态行（已注入多少字/跳过原因，为空=尚无）。 */
+  lastSummary?: string;
 }
 
 /** 浮层状态：可见性 / 进行中状态 / 条目列表 / 难度配置 / 注入状态 / 自检。 */

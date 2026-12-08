@@ -26,7 +26,7 @@ import { createOrchestrator } from './orchestrator';
 import { createInputSource, describeSource } from './input-source';
 import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
 import { mergeProbeValues } from './probe-merge';
-import { formatSummaryStatus, readSummaryInputs, runSummarySession, SUMMARY_TIMEOUT_MS } from './summary-injector';
+import { formatSummaryStatus, resolveSummaryInputsWithCache, runSummarySession, SUMMARY_TIMEOUT_MS, summaryRoundKey } from './summary-injector';
 
 /**
  * ============================================================================
@@ -280,6 +280,11 @@ export function startStorytellerBridge(
 
 
   // —— S5（docs/11）：提炼编排器为独立部件，main 只做装配 ——
+  let cachedUser: { text: string; messageId: number | null } | null = null;
+  let summarySeq = 0;
+  let summaryInFlightKey: string | null = null;
+  const summaryDoneKeys = new Set<string>();
+  const SUMMARY_RETRY_DELAYS = [600, 900];
   const orchestrator = createOrchestrator({
     // P1 输入捕获（注入 getChatMessages，参数化便于后续替换）
     capture: (anchorChatId) => {
@@ -338,7 +343,19 @@ export function startStorytellerBridge(
       if (state.readInput !== undefined) {
         selfCheck = { ...selfCheck, lastReadInput: state.readInput, lastReadSource: state.readSource ?? '' };
       }
-      if (state.writeBack !== undefined) selfCheck = { ...selfCheck, lastWriteBack: state.writeBack };
+      if (state.phase === 'capturing') {
+        summarySeq++;
+        summaryInFlightKey = null;
+      }
+      if (state.writeBack !== undefined) selfCheck = { ...selfCheck, lastWriteBack: state.writeBack };      if (state.readInput !== undefined && state.readInput.trim().length > 0) {
+        cachedUser = { text: state.readInput.trim().slice(0, 2000), messageId: state.entry && typeof state.entry.messageId === 'number' ? state.entry.messageId : (cachedUser ? cachedUser.messageId : null) };
+      } else if (state.entry && typeof state.entry.messageId === 'number' && state.entry.rawInput) {
+        if (!cachedUser) {
+          cachedUser = { text: String(state.entry.rawInput).slice(0, 2000), messageId: state.entry.messageId };
+        } else if (cachedUser.messageId === null) {
+          cachedUser = { text: cachedUser.text, messageId: state.entry.messageId };
+        }
+      }
       if (state.generateRawSource) selfCheck = { ...selfCheck, generateRawSource: state.generateRawSource };
       // R3 回归修复：phase=done/failed 时挂楼层内嵌层（每条用户输入各一份）
       if (state.entry) {
@@ -549,21 +566,69 @@ export function startStorytellerBridge(
     streaming = false;
   });
 
-  // summary wiring (rework-1)
-  channel.on(EVENTS.GENERATION_ENDED, () => {
+  const delayMs = (ms: number): Promise<void> => new Promise((res) => { setTimeout(res, ms); });
+  const previewCharsForSummary = (): number => {
+    const v = readConfig('selfCheck.previewChars');
+    return typeof v === 'number' && v > 4 ? Math.floor(v) : 40;
+  };
+  const scheduleSummary = (): void => {
     try {
       if (readConfig('summary.enabled') === false) return;
-      const inputs = readSummaryInputs(th, null);
-      void runSummarySession(th, inputs, { model: readConfig('summary.model'), timeoutMs: SUMMARY_TIMEOUT_MS })
-        .then((result) => {
+      const seed = cachedUser ? { text: cachedUser.text, messageId: cachedUser.messageId } : null;
+      const roundKey = summaryRoundKey(seed, '');
+      if (summaryInFlightKey === roundKey || summaryDoneKeys.has(roundKey)) return;
+      summaryInFlightKey = roundKey;
+      const mySeq = ++summarySeq;
+      void (async () => {
+        try {
+          let inputs = resolveSummaryInputsWithCache(th, cachedUser);
+          if (inputs.aiText.trim().length === 0) {
+            await delayMs(SUMMARY_RETRY_DELAYS[0]);
+            if (mySeq !== summarySeq) return;
+            inputs = resolveSummaryInputsWithCache(th, cachedUser);
+          }
+          if (inputs.aiText.trim().length === 0) {
+            await delayMs(SUMMARY_RETRY_DELAYS[1]);
+            if (mySeq !== summarySeq) return;
+            inputs = resolveSummaryInputsWithCache(th, cachedUser);
+          }
+          if (mySeq !== summarySeq) return;
+          const result = await runSummarySession(th, inputs, { model: readConfig('summary.model'), timeoutMs: SUMMARY_TIMEOUT_MS });
           try {
-            selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(inputs, result) };
+            selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(inputs, result, { previewChars: previewCharsForSummary() }) };
             refreshOverlay();
           } catch { /* ignore */ }
-        })
-        .catch(() => undefined);
-    } catch {
-    }
+          try {
+            summaryDoneKeys.add(roundKey);
+            if (summaryDoneKeys.size > 20) {
+              const oldest = summaryDoneKeys.values().next().value;
+              if (typeof oldest === 'string') summaryDoneKeys.delete(oldest);
+            }
+          } catch { /* ignore */ }
+          cachedUser = null;
+        } catch { /* ignore */ }
+        finally {
+          if (mySeq === summarySeq) summaryInFlightKey = null;
+        }
+      })();
+    } catch { /* ignore */ }
+  };
+  channel.on(EVENTS.GENERATION_ENDED, () => {
+    scheduleSummary();
+  });
+  channel.on(EVENTS.MESSAGE_RECEIVED, (...args: unknown[]) => {
+    try {
+      const id = args.length > 0 && typeof args[0] === 'number' ? (args[0] as number) : null;
+      if (id === null) return;
+      let role: unknown = null;
+      try {
+        const msgs = th.getChatMessages(id, { include_swipes: true } as never) as Array<{ role?: string }>;
+
+        role = Array.isArray(msgs) && msgs.length > 0 ? msgs[0].role : null;
+      } catch { return; }
+      if (role !== 'assistant') return;
+      scheduleSummary();
+    } catch { /* ignore */ }
   });
 
   /** R3 持久化恢复：从 message.extra.storyteller 读回条目（刷新/切聊天后）。 */

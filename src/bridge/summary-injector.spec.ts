@@ -119,3 +119,24 @@ describe('runSummarySession - one-shot compress with R2 fallback', () => {
     expect(JSON.stringify(seen)).toContain('hello');
   });
 });
+
+
+describe('resolveSummaryInputsWithCache + summaryRoundKey (m2 rework-4)', () => {
+  it('cached raw fills anchor miss', async () => {
+    const m = await import('./summary-injector');
+    const host = { getChatMessages: () => [] as never };
+    const r2 = m.resolveSummaryInputsWithCache(host, { text: 'hello cached', messageId: 7 });
+    expect(r2.rawInput).toBe('hello cached');
+  });
+  it('round key dedups by messageId', async () => {
+    const m = await import('./summary-injector');
+    expect(m.summaryRoundKey({ text: 'a', messageId: 6 }, '')).toBe('id:6');
+    expect(m.summaryRoundKey(null, 'abc')).toBe('text:abc');
+  });
+  it('injected line keeps counts and adds preview', async () => {
+    const m = await import('./summary-injector');
+    const s = m.formatSummaryStatus({ rawInput: 'hello world!', aiText: 'ok reply' }, { injected: true, via: 'preset', preview: '0123456789'.repeat(6) }, { previewChars: 10 });
+    expect(s).toContain('12+8');
+    expect(s).toContain('0123456789');
+  });
+});

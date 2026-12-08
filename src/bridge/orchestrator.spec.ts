@@ -220,3 +220,34 @@ describe('R2 — 失败直推原输入，永不 reject', () => {
     expect(orch.isBusy()).toBe(false);
   });
 });
+
+
+describe('buildWriteBackNote (m2 rework-4: kind+preview, previewChars unified)', () => {
+  it('success carries kind and truncated preview', async () => {
+    const m = await import('./orchestrator');
+    const s = m.buildWriteBackNote({ written: true, hitIndex: 6, writeBackText: '0123456789'.repeat(6), rollLabel: 'x', previewChars: 10 });
+    expect(s).toContain('#6');
+    expect(s).toContain('0123456789');
+    expect(s.length).toBeLessThan(60);
+  });
+  it('miss returns passthrough note', async () => {
+    const m = await import('./orchestrator');
+    const s = m.buildWriteBackNote({ written: false, hitIndex: -1, writeBackText: '', rollLabel: '', previewChars: 40 });
+    expect(s.length).toBeGreaterThan(4);
+  });
+  it('handlePromptReady writeBack line carries preview', async () => {
+    const m = await import('./orchestrator');
+    const states: Array<{ writeBack?: string }> = [];
+    const orch = m.createOrchestrator({
+      capture: () => ({ text: 'hello world input text', source: 'anchor', messageId: 7 }),
+      cleanse: async () => ({ rawText: '{}', generateRawSource: 'tavernHelper' as const }),
+      adjudicate: () => ({ writeBackText: 'cleaned text here', cleansedText: 'x', rollLabel: 'r', judgment: {}, diceResult: {} }),
+      writeBack: () => ({ written: true, hitIndex: 6 }),
+      config: () => 40,
+      onState: (s: unknown) => states.push(s as { writeBack?: string }),
+    });
+    await orch.handlePromptReady({ chat: [{ role: 'user', content: 'hello world input text' }], dryRun: false } as never);
+    const done = states.find((s) => typeof s.writeBack === 'string' && s.writeBack.includes('#6'));
+    expect(done).toBeDefined();
+  });
+});

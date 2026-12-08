@@ -167,17 +167,48 @@ export function injectSummary(
  * - 已注入：“已注入总结 12+18字”（后续可带锚点号）
  * - 跳过：“跳过：缺XX（用户原话N字/AI回复M字）”
  */
-export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInjectResult): string {
+export interface CachedUserInput {
+  text: string;
+  messageId: number | null;
+}
+
+export function resolveSummaryInputsWithCache(
+  host: SummaryChatHost | null | undefined,
+  cached: CachedUserInput | null | undefined,
+): SummaryInputs {
+  const base = readSummaryInputs(host, cached && typeof cached.messageId === 'number' ? cached.messageId : null);
+  let raw = base.rawInput;
+  if (!raw && cached && cached.text.trim().length > 0) {
+    raw = cached.text.trim().slice(0, 2000);
+  }
+  return { rawInput: raw, aiText: base.aiText };
+}
+
+export function summaryRoundKey(
+  cached: CachedUserInput | null | undefined,
+  fallbackRaw: string,
+): string {
+  if (cached && typeof cached.messageId === 'number' && cached.messageId >= 0) {
+    return 'id:' + String(cached.messageId);
+  }
+  const s = (cached && cached.text ? cached.text : fallbackRaw).trim().slice(0, 80);
+  return 'text:' + s;
+}
+
+export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInjectResult, options?: { previewChars?: number }): string {
+  const n = options && typeof options.previewChars === 'number' && options.previewChars > 4 ? Math.floor(options.previewChars) : 40;
   const rawLen = inputs.rawInput.trim().length;
   const aiLen = inputs.aiText.trim().length;
+  const src = '(\u6765\u6e90\uff1a\u7528\u6237\u697c+AI\u56de\u590d)';
   if (result.injected) {
-    const prev = result.preview ? ` · ${result.preview.slice(0, 20)}` : '';
-    return `已注入总结 ${rawLen}+${aiLen}字${prev}`;
+    const full = result.preview ? result.preview.slice(0, n) : '';
+    const prev = full ? ` \u9884\u89c8\u201c${full}${result.preview && result.preview.length > n ? '\u2026' : ''}\u201d` : '';
+    return `\u5df2\u6ce8\u5165\u603b\u7ed3 ${rawLen}+${aiLen}\u5b57${src}${prev}`;
   }
   const reason = result.reason ?? 'unknown';
-  if (reason === 'empty-input') return `跳过：缺输入（用户原话${rawLen}字/AI回复${aiLen}字）`;
-  if (reason === 'no-inject-api') return `跳过：无注入API（用户原话${rawLen}字/AI回复${aiLen}字）`;
-  return `跳过：${reason}（用户原话${rawLen}字/AI回复${aiLen}字）`;
+  if (reason === 'empty-input') return `\u8df3\u8fc7\uff1a\u7f3a\u8f93\u5165\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}`;
+  if (reason === 'no-inject-api') return `\u8df3\u8fc7\uff1a\u65e0\u6ce8\u5165API\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}`;
+  return `\u8df3\u8fc7\uff1a${reason}\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}`;
 }
 export const SUMMARY_TIMEOUT_MS = 15000;
 export const SUMMARY_DIGEST_MAX = 200;

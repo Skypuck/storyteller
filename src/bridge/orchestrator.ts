@@ -54,6 +54,16 @@ export interface Orchestrator {
 }
 
 /** 创建编排器。 */
+export function buildWriteBackNote(args: { written: boolean; hitIndex: number; writeBackText: string; rollLabel: string; previewChars: number }): string {
+  const n = typeof args.previewChars === 'number' && args.previewChars > 4 ? Math.floor(args.previewChars) : 40;
+  if (!args.written) {
+    return '\u672a\u5b9a\u4f4d\u5230\u5199\u56de\u76ee\u6807\uff0c\u5df2\u76f4\u901a\uff08\u6e05\u6d17\u6539\u5199\u672a\u5199\u5165\uff09';
+  }
+  const full = args.writeBackText.slice(0, n);
+  const prev = full ? `\u9884\u89c8\u201c${full}${args.writeBackText.length > n ? '\u2026' : ''}\u201d` : '';
+  return `\u547d\u4e2d #${args.hitIndex}\uff08\u6e05\u6d17\u6539\u5199\uff0c${args.rollLabel}\uff09${prev}`;
+}
+
 export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   let anchorChatId: number | null = null;
   let inFlight = false;
@@ -150,6 +160,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
         // P5 写回
         emit({ phase: 'writing-back' });
+        const previewRaw = deps.config('selfCheck.previewChars');
+        const previewN = typeof previewRaw === 'number' && previewRaw > 4 ? Math.floor(previewRaw) : 40;
         const wb = deps.writeBack(payload.chat as unknown[], cap.text, adj.writeBackText);
 
         handled.add(cap.text);
@@ -160,7 +172,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         last = {
           readInput: cap.text,
           readSource: cap.source,
-          writeBack: wb.written ? `命中 #${wb.hitIndex}（已改写 ${adj.writeBackText.length} 字）` : '未定位到写回目标，已直通',
+          writeBack: wb.written ? buildWriteBackNote({ written: true, hitIndex: wb.hitIndex, writeBackText: adj.writeBackText, rollLabel: adj.rollLabel, previewChars: previewN }) : buildWriteBackNote({ written: false, hitIndex: wb.hitIndex, writeBackText: '', rollLabel: '', previewChars: previewN }),
         };
         emit({
           phase: 'done',

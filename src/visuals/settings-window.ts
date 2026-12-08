@@ -29,7 +29,8 @@ export const STORAGE_KEY = 'storyteller.settings.v1';
 export interface PanelField {
   key: keyof StorytellerConfig;
   label: string;
-  kind: 'number' | 'toggle' | 'text';
+  kind: 'number' | 'toggle' | 'text' | 'select';
+  options?: string[];
   min?: number;
   max?: number;
   /** 显示单位换算（如秒 ↔ 毫秒）。 */
@@ -76,8 +77,15 @@ export const PANEL_FIELDS: readonly PanelField[] = [
   {
     key: 'memory.recall.embeddingModel',
     label: '向量模型',
+    kind: 'select',
+    options: ['', 'host-default', 'custom'],
+    hint: '空=确定性召回（默认）；host-default跟随官方源（暂回退确定性，未接Data Bank）；custom透传自定义名',
+  },
+  {
+    key: 'memory.recall.customEmbeddingModel',
+    label: '自定义向量名',
     kind: 'text',
-    hint: '留空确定性关键词召回',
+    hint: '仅custom选中时有效，其他选项忽略此名',
   },
   {
     key: 'context.keepRounds',
@@ -185,6 +193,19 @@ export function renderSettingsWindow(
           <input type="checkbox" ${testId} ${checked} style="width:18px;height:18px;cursor:pointer" />
         </div>`;
     }
+    if (f.kind === 'select') {
+      const opts = f.options ?? [];
+      const cur = typeof raw === 'string' ? raw : '';
+      const optHtml = opts
+        .map((o) => `<option value="${escapeHtml(o)}" ${o === cur ? 'selected' : ''}>${escapeHtml(o === '' ? '(empty = deterministic)' : o)}</option>`)
+        .join('');
+      return `
+        <div style="padding:6px 0;border-bottom:1px solid #2c3242">
+          <div>${escapeHtml(f.label)}</div>
+          <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">${escapeHtml(f.hint)}</div>
+          <select ${testId} style="width:100%;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px">${optHtml}</select>
+        </div>`;
+    }
     if (f.kind === 'text') {
       const val = typeof raw === 'string' ? raw : '';
       return `
@@ -268,6 +289,12 @@ export function renderSettingsWindow(
 
     /** 校验 + 提交；返回是否合法。 */
     const validateAndCommit = (silentSuccess: boolean): boolean => {
+      if (field.kind === 'select') {
+        const r = config.set({ [key]: input.value } as Partial<StorytellerConfig>);
+        showError(r.ok ? null : `\u672a\u80fd\u4fee\u6539\uff1a${r.errors.join('\uff1b')}`);
+        if (r.ok && !silentSuccess) setStatus(`\u5df2\u66f4\u65b0\uff1a${field.label}`);
+        return r.ok;
+      }
       if (field.kind === 'toggle') {
         const r = config.set({ [key]: input.checked } as Partial<StorytellerConfig>);
         showError(r.ok ? null : `未能修改：${r.errors.join('；')}`);

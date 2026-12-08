@@ -37,6 +37,27 @@ export function scoreCandidate(rawInput: string, text: string): number {
  * 3) drop score<=0, take topN;
  * 4) enforce maxChars from lowest relevance upward (truncate snippet, keep order).
  */
+/* Vector-model selector (M2 rework-3, owner-approved enum).
+   `memory.recall.embeddingModel`: '' = deterministic keyword recall (default);
+   'host-default' = follow official vector source / Data Bank (TEMPORARILY falls
+   back to deterministic until real-device inventories the official vector-storage
+   extension — do NOT claim Data Bank is connected); 'custom' = passthrough
+   `memory.recall.customEmbeddingModel` name to the future sorter (ignored unless
+   custom is selected). No local vector lib is introduced; all options currently
+   use the deterministic sorter below. */
+export const EMBEDDING_MODEL_OPTIONS = ['', 'host-default', 'custom'] as const;
+export type EmbeddingModelOption = (typeof EMBEDDING_MODEL_OPTIONS)[number];
+/** Unknown/legacy free-text values fall back to '' (deterministic). */
+export function normalizeEmbeddingModel(v: unknown): EmbeddingModelOption {
+  return v === 'host-default' || v === 'custom' ? v : '';
+}
+/** Custom name passthrough: non-null only when custom is selected with a non-empty name. */
+export function effectiveCustomModel(option: unknown, customName: unknown): string | null {
+  if (normalizeEmbeddingModel(option) !== 'custom') return null;
+  const t = typeof customName === 'string' ? customName.trim() : '';
+  return t.length > 0 ? t : null;
+}
+
 export function retrieveRecall(candidates: RecallCandidate[], query: RecallQuery): RecallHit[] {
   const q = RecallQuerySchema.parse(query);
   const scored = candidates

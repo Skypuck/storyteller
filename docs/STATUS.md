@@ -91,3 +91,9 @@
 - **Self-check record fix**: PROMPT_READY orchestrator branch now `record()`s the forward event so event counts/lastPayload work on that path.
 - **Config/panel**: `summary.enabled`(default true) + `summary.model`(default '') schema/defaults/meta; totals 32 items / 27 visible; panel adds 3 fields (summary switch, summary model, embedding model passthrough).
 - **Verify**: `npm run check` 16 files / 218 tests green; `npm run build` dual OK (dist 112.55kB, root index.js regenerated). hide/main untouched.
+
+## M2 rework-3 vector selector 2026-12-08 (feat/context-memory, owner-approved enum)
+- **Selector**: `embeddingModel` string -> enum ['', host-default, custom] (`.catch('')`, legacy fallback deterministic); new `customEmbeddingModel` text (custom-only passthrough). Defaults '' (behavior unchanged). Totals 33 / visible 28.
+- **Panel**: `PanelField.kind` += `select` + options render; embeddingModel select + custom-name text; host-default hint states temp-fallback (no Data Bank claim).
+- **Retriever**: `normalizeEmbeddingModel` / `effectiveCustomModel` helpers; all options deterministic for now; stable embedding list pending real-device inventory.
+- **Verify**: `npm run check` 16 files / 223 tests green; `npm run build` dual OK + fresh bundle with branch. hide/main untouched.

@@ -81,7 +81,8 @@ export const StorytellerConfigSchema = z.object({
   'memory.recall.wikiTopN': z.number().int().min(1).max(5),
   'memory.recall.maxChars': z.number().int().min(100).max(2000),
   /** embedding model entry: empty = deterministic; non-empty = passthrough for future vector sorter (no local vector lib). */
-  'memory.recall.embeddingModel': z.string(),
+  'memory.recall.embeddingModel': z.enum(['', 'host-default', 'custom']).catch(''),
+  'memory.recall.customEmbeddingModel': z.string(),
 
   /* ---- M2-T2 rework: round-end summary session (model optional) ---- */
   'summary.enabled': z.boolean(),
@@ -142,6 +143,7 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
   'memory.recall.wikiTopN': 2,
   'memory.recall.maxChars': 800,
   'memory.recall.embeddingModel': '',
+  'memory.recall.customEmbeddingModel': '',
 
   'summary.enabled': true,
   'summary.model': '',
@@ -211,7 +213,8 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'memory.recall.topN', label: '表格召回TopN', type: 'number', default: 3, min: 1, max: 10, desc: 'recall TopN' },
   { key: 'memory.recall.wikiTopN', label: 'Wiki召回TopN', type: 'number', default: 2, min: 1, max: 5, desc: 'wiki path topN' },
   { key: 'memory.recall.maxChars', label: '召回字数预算', type: 'number', default: 800, min: 100, max: 2000, desc: 'recall char budget' },
-  { key: 'memory.recall.embeddingModel', label: '向量模型名', type: 'string', default: '', desc: 'empty=deterministic; non-empty=passthrough' },
+  { key: 'memory.recall.embeddingModel', label: '向量模型名', type: 'enum', default: '', options: ['', 'host-default', 'custom'], desc: 'empty=deterministic keyword recall (default); host-default=follow official vector source (TEMP fallback to deterministic); custom=passthrough customEmbeddingModel' },
+  { key: 'memory.recall.customEmbeddingModel', label: '自定义向量名', type: 'string', default: '', desc: 'only used when embeddingModel=custom; ignored otherwise' },
   { key: 'summary.enabled', label: '启用回合总结', type: 'boolean', default: true, desc: 'round-end summary switch' },
   { key: 'summary.model', label: '总结模型', type: 'string', default: '', desc: 'empty=concat inject; non-empty=one-shot compress session' },
 

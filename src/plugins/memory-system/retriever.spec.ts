@@ -83,3 +83,20 @@ describe('retrieveDualTrack - tables + wikis two paths', () => {
     expect(res).toEqual({ tables: [], wikis: [] });
   });
 });
+
+describe('embedding selector helpers (M2 rework-3)', () => {
+  it('normalizeEmbeddingModel: unknown/legacy falls back to empty', async () => {
+    const m = await import('./retriever');
+    expect(m.normalizeEmbeddingModel('bge-m3')).toBe('');
+    expect(m.normalizeEmbeddingModel('')).toBe('');
+    expect(m.normalizeEmbeddingModel('host-default')).toBe('host-default');
+    expect(m.normalizeEmbeddingModel('custom')).toBe('custom');
+  });
+  it('effectiveCustomModel: only custom+non-empty name passes through', async () => {
+    const m = await import('./retriever');
+    expect(m.effectiveCustomModel('custom', 'my-model')).toBe('my-model');
+    expect(m.effectiveCustomModel('custom', '  ')).toBe(null);
+    expect(m.effectiveCustomModel('', 'my-model')).toBe(null);
+    expect(m.effectiveCustomModel('host-default', 'my-model')).toBe(null);
+  });
+});

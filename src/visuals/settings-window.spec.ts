@@ -48,6 +48,16 @@ describe('PANEL_FIELDS — 中文人话标签（R4.5）', () => {
   });
 });
 
+describe('embeddingModel selector (M2 rework-3)', () => {
+  it('embeddingModel is select with 3 options; custom name is text', () => {
+    const f = PANEL_FIELDS.find((x) => x.key === 'memory.recall.embeddingModel')!;
+    expect(f.kind).toBe('select');
+    expect(f.options).toEqual(['', 'host-default', 'custom']);
+    const c = PANEL_FIELDS.find((x) => x.key === 'memory.recall.customEmbeddingModel')!;
+    expect(c.kind).toBe('text');
+  });
+});
+
 describe('R4.1 立即生效 — 面板写的就是 ConfigPort（单一真相源）', () => {
   it('改超时后 configPort.get 立即返回新值（无需刷新）', () => {
     const cfg = createConfigPort();

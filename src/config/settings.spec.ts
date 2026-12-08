@@ -55,8 +55,8 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
   it('面板可见项 = 总数 − hidden 项（口径可重算，避免数字对不上）', () => {
     const total = CONFIG_META.length;
     const hidden = CONFIG_META.filter((m) => m.hidden === true).length;
-    expect(total).toBe(30);
-    expect(total - hidden).toBe(25); // 面板可见 20 项
+    expect(total).toBe(32);
+    expect(total - hidden).toBe(27); // 面板可见 20 项
   });
 
   it('docs/11 §13.1 的参数全部在列（targetDC 已删，DC 归一到 dcByLevel）', () => {

@@ -83,6 +83,10 @@ export const StorytellerConfigSchema = z.object({
   /** embedding model entry: empty = deterministic; non-empty = passthrough for future vector sorter (no local vector lib). */
   'memory.recall.embeddingModel': z.string(),
 
+  /* ---- M2-T2 rework: round-end summary session (model optional) ---- */
+  'summary.enabled': z.boolean(),
+  'summary.model': z.string(),
+
   /* ---- 16-18 自检面 ---- */
   /** 自检区是否显示。 */
   'selfCheck.show': z.boolean(),
@@ -138,6 +142,9 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
   'memory.recall.wikiTopN': 2,
   'memory.recall.maxChars': 800,
   'memory.recall.embeddingModel': '',
+
+  'summary.enabled': true,
+  'summary.model': '',
 
   'selfCheck.show': true,
   'selfCheck.lineLimit': 6,
@@ -205,6 +212,8 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'memory.recall.wikiTopN', label: 'Wiki召回TopN', type: 'number', default: 2, min: 1, max: 5, desc: 'wiki path topN' },
   { key: 'memory.recall.maxChars', label: '召回字数预算', type: 'number', default: 800, min: 100, max: 2000, desc: 'recall char budget' },
   { key: 'memory.recall.embeddingModel', label: '向量模型名', type: 'string', default: '', desc: 'empty=deterministic; non-empty=passthrough' },
+  { key: 'summary.enabled', label: '启用回合总结', type: 'boolean', default: true, desc: 'round-end summary switch' },
+  { key: 'summary.model', label: '总结模型', type: 'string', default: '', desc: 'empty=concat inject; non-empty=one-shot compress session' },
 
   { key: 'selfCheck.show', label: '显示自检区', type: 'boolean', default: true, desc: '关 = 不显示自检面板' },
   { key: 'selfCheck.lineLimit', label: '自检行数上限', type: 'number', default: 6, min: 3, max: 20, desc: '防条目膨胀' },

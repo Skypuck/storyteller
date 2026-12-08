@@ -85,3 +85,9 @@
 - **返工2**: 双轨召回 retrieveDualTrack（表格Top3-5 + Wiki Top2-3，超限先截低分 Wiki 保硬状态，owner 已定）。
 - **返工3**: memory.recall.* x5 中文 label（30 项 / 25 可见）。
 - **Verify**: `npm run check` 16 files / 215 tests green; `npm run build` dual OK (dist 110.27kB, root index.js regenerated).
+
+## M2 rework-2 second round 2026-12-08 (feat/context-memory, owner-approved)
+- **Summary session**: `runSummarySession` (model empty = concat, non-empty = one-shot compress via `generateRaw` + `custom_api`, 15s timeout, fail-open to concat). Prompts in `src/prompts/summary.ts`. `main.ts` handler gated by `summary.enabled`, passes `summary.model`.
+- **Self-check record fix**: PROMPT_READY orchestrator branch now `record()`s the forward event so event counts/lastPayload work on that path.
+- **Config/panel**: `summary.enabled`(default true) + `summary.model`(default '') schema/defaults/meta; totals 32 items / 27 visible; panel adds 3 fields (summary switch, summary model, embedding model passthrough).
+- **Verify**: `npm run check` 16 files / 218 tests green; `npm run build` dual OK (dist 112.55kB, root index.js regenerated). hide/main untouched.

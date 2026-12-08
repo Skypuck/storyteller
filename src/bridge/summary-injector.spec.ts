@@ -88,3 +88,34 @@ describe('formatSummaryStatus - summary status line (fix 2)', () => {
     expect(s).toContain('2');
   });
 });
+describe('runSummarySession - one-shot compress with R2 fallback', () => {
+  it('empty model skips LLM, concat injects, generateRaw untouched', async () => {
+    const m = await import('./summary-injector');
+    const generateRaw = vi.fn(async () => 'SHOULD NOT BE CALLED');
+    const seen: unknown[] = [];
+    const injectPrompts = vi.fn((p: unknown) => { seen.push(p); return {}; });
+    const r = await m.runSummarySession({ injectPrompts, generateRaw }, { rawInput: 'hello', aiText: 'hi' }, { model: '' });
+    expect(r.injected).toBe(true);
+    expect(generateRaw).not.toHaveBeenCalled();
+    expect(JSON.stringify(seen)).toContain('hello');
+  });
+  it('model set + LLM ok injects digest', async () => {
+    const m = await import('./summary-injector');
+    const generateRaw = vi.fn(async () => 'digest-ajistack');
+    const seen: unknown[] = [];
+    const injectPrompts = vi.fn((p: unknown) => { seen.push(p); return {}; });
+    const r = await m.runSummarySession({ injectPrompts, generateRaw }, { rawInput: 'hello', aiText: 'hi' }, { model: 'light' });
+    expect(r.injected).toBe(true);
+    expect(generateRaw).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(seen)).toContain('ajistack');
+  });
+  it('LLM throws falls back to concat, never rejects', async () => {
+    const m = await import('./summary-injector');
+    const generateRaw = vi.fn(async () => { throw new Error('down'); });
+    const seen: unknown[] = [];
+    const injectPrompts = vi.fn((p: unknown) => { seen.push(p); return {}; });
+    const r = await m.runSummarySession({ injectPrompts, generateRaw }, { rawInput: 'hello', aiText: 'hi' }, { model: 'light' });
+    expect(r.injected).toBe(true);
+    expect(JSON.stringify(seen)).toContain('hello');
+  });
+});

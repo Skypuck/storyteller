@@ -62,6 +62,24 @@ export const PANEL_FIELDS: readonly PanelField[] = [
     hint: '留空就用你当前的主模型；也可以填轻量模型名（更快）',
   },
   {
+    key: 'summary.enabled',
+    label: '启用回合总结',
+    kind: 'toggle',
+    hint: '关闭后不再生成回合总结',
+  },
+  {
+    key: 'summary.model',
+    label: '总结模型',
+    kind: 'text',
+    hint: '留空拼接原文直接注入',
+  },
+  {
+    key: 'memory.recall.embeddingModel',
+    label: '向量模型',
+    kind: 'text',
+    hint: '留空确定性关键词召回',
+  },
+  {
     key: 'context.keepRounds',
     label: '保留轮数',
     kind: 'number',

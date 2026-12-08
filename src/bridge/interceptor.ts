@@ -359,6 +359,7 @@ export function installPromptInterceptors(
       // S5：有编排器则交给它（P0 只转发；**必须 return promise**，时序乙）；
       // 否则退回内置逻辑（向后兼容）。
       if (orchestrator) {
+        record(EVENTS.CHAT_COMPLETION_PROMPT_READY, 'P0-' + 'forward:' + arrayShape(data.chat));
         return orchestrator.handlePromptReady({ chat: data.chat as unknown[], dryRun: false });
       }
       return cleanseMessageArray(data.chat, EVENTS.CHAT_COMPLETION_PROMPT_READY);

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { SUMMARY_COMPRESS_SYSTEM, buildSummaryCompressPrompt } from '../prompts/summary';
 import type { TavernHelperLike } from './tavern';
 /**
  * ============================================================================
@@ -121,6 +123,28 @@ export function buildSummaryText(block: Pick<SummaryBlock, 'rawInput' | 'aiText'
  * 注入总结到预设槽位。永不抛错（失败返回 injected:false）。
  * 空输入（两段都空）直接跳过，不调宿主。
  */
+export function injectSummaryText(
+  host: SummaryHost | null | undefined,
+  text: string,
+  options?: { slotId?: string },
+): SummaryInjectResult {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (t.length === 0) {
+    return { injected: false, via: 'preset', reason: 'empty-input' };
+  }
+  if (!host || typeof host.injectPrompts !== 'function') {
+    return { injected: false, via: 'preset', reason: 'no-inject-api' };
+  }
+  try {
+    host.injectPrompts(
+      [{ id: options?.slotId ?? SUMMARY_SLOT_ID, role: 'system', content: t }],
+      { once: false },
+    );
+    return { injected: true, via: 'preset', preview: t.slice(0, 40) };
+  } catch (err) {
+    return { injected: false, via: 'preset', reason: err instanceof Error ? err.message : String(err) };
+  }
+}
 export function injectSummary(
   host: SummaryHost | null | undefined,
   block: SummaryInput,
@@ -134,20 +158,7 @@ export function injectSummary(
   if (!host || typeof host.injectPrompts !== 'function') {
     return { injected: false, via: 'preset', reason: 'no-inject-api' };
   }
-  const text = buildSummaryText({ rawInput: raw, aiText: ai });
-  try {
-    host.injectPrompts(
-      [{ id: options?.slotId ?? SUMMARY_SLOT_ID, role: 'system', content: text }],
-      { once: false },
-    );
-    return { injected: true, via: 'preset', preview: text.slice(0, 40) };
-  } catch (err) {
-    return {
-      injected: false,
-      via: 'preset',
-      reason: err instanceof Error ? err.message : String(err),
-    };
-  }
+  return injectSummaryText(host, buildSummaryText({ rawInput: raw, aiText: ai }), options);
 }
 
 /**
@@ -167,4 +178,68 @@ export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInject
   if (reason === 'empty-input') return `跳过：缺输入（用户原话${rawLen}字/AI回复${aiLen}字）`;
   if (reason === 'no-inject-api') return `跳过：无注入API（用户原话${rawLen}字/AI回复${aiLen}字）`;
   return `跳过：${reason}（用户原话${rawLen}字/AI回复${aiLen}字）`;
+}
+export const SUMMARY_TIMEOUT_MS = 15000;
+export const SUMMARY_DIGEST_MAX = 200;
+export const SummaryDigestSchema = z.string().min(1).max(500);
+export interface SummarySessionOptions {
+  slotId?: string;
+  model?: string;
+  timeoutMs?: number;
+}
+export interface SummaryGenerateHost {
+  generateRaw?: (config: unknown) => Promise<unknown>;
+}
+function summaryWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('summary timeout')), timeoutMs);
+  });
+  const raced = Promise.race([promise, timeout]);
+  void raced.then(
+    () => { if (timer) clearTimeout(timer); },
+    () => { if (timer) clearTimeout(timer); },
+  );
+  return raced as Promise<T>;
+}
+export async function runSummarySession(
+  host: (SummaryHost & SummaryGenerateHost) | null | undefined,
+  inputs: SummaryInputs,
+  options: SummarySessionOptions = {},
+): Promise<SummaryInjectResult> {
+  const raw = inputs.rawInput.trim();
+  const ai = inputs.aiText.trim();
+  if (raw.length === 0 && ai.length === 0) {
+    return { injected: false, via: 'preset', reason: 'empty-input' };
+  }
+  const fallback = (): SummaryInjectResult =>
+    injectSummary(host, { rawInput: raw, aiText: ai }, { slotId: options.slotId });
+  const model = (options.model ?? '').trim();
+  if (model.length === 0) return fallback();
+  const gen = (host as SummaryGenerateHost | null | undefined)?.generateRaw;
+  if (typeof gen !== 'function') return fallback();
+  try {
+    const userPrompt = buildSummaryCompressPrompt(raw, ai);
+    const cfg = {
+      user_input: userPrompt,
+      should_silence: true,
+      should_stream: false,
+      max_chat_history: 0,
+      ordered_prompts: [
+        { role: 'system', content: SUMMARY_COMPRESS_SYSTEM },
+        { role: 'user', content: userPrompt },
+      ],
+      custom_api: { model },
+    };
+    const out = await summaryWithTimeout(Promise.resolve().then(() => gen(cfg)), options.timeoutMs ?? SUMMARY_TIMEOUT_MS);
+    const text = typeof out === 'string' ? out.trim() : String(out ?? '').trim();
+    const parsed = SummaryDigestSchema.safeParse(text);
+    if (!parsed.success) return fallback();
+    const digest = parsed.data.length > SUMMARY_DIGEST_MAX
+      ? parsed.data.slice(0, SUMMARY_DIGEST_MAX - 1).trimEnd() + '...'
+      : parsed.data;
+    return injectSummaryText(host, digest, { slotId: options.slotId });
+  } catch {
+    return fallback();
+  }
 }

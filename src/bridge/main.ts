@@ -26,7 +26,7 @@ import { createOrchestrator } from './orchestrator';
 import { createInputSource, describeSource } from './input-source';
 import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
 import { mergeProbeValues } from './probe-merge';
-import { formatSummaryStatus, injectSummary, readSummaryInputs } from './summary-injector';
+import { formatSummaryStatus, readSummaryInputs, runSummarySession, SUMMARY_TIMEOUT_MS } from './summary-injector';
 
 /**
  * ============================================================================
@@ -552,10 +552,16 @@ export function startStorytellerBridge(
   // summary wiring (rework-1)
   channel.on(EVENTS.GENERATION_ENDED, () => {
     try {
+      if (readConfig('summary.enabled') === false) return;
       const inputs = readSummaryInputs(th, null);
-      const result = injectSummary(th, { rawInput: inputs.rawInput, aiText: inputs.aiText, createdAt: Date.now(), source: 'user+ai' });
-      selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(inputs, result) };
-      refreshOverlay();
+      void runSummarySession(th, inputs, { model: readConfig('summary.model'), timeoutMs: SUMMARY_TIMEOUT_MS })
+        .then((result) => {
+          try {
+            selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(inputs, result) };
+            refreshOverlay();
+          } catch { /* ignore */ }
+        })
+        .catch(() => undefined);
     } catch {
     }
   });

@@ -195,7 +195,78 @@ export function summaryRoundKey(
   return 'text:' + s;
 }
 
-export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInjectResult, options?: { previewChars?: number }): string {
+export interface AssistantRead {
+  text: string;
+  via: 'id-unhidden' | 'id-all' | 'last-unhidden' | 'last-all' | 'none';
+}
+
+export function isAssistantRole(role: unknown): boolean {
+  return role === 'assistant';
+}
+
+export function readAssistantText(
+  host: SummaryChatHost | null | undefined,
+  assistantId: number | null,
+): AssistantRead {
+  try {
+    if (!host || typeof host.getChatMessages !== 'function') return { text: '', via: 'none' };
+    const get = host.getChatMessages.bind(host);
+    const pick = (arr: unknown): string => {
+      const list = Array.isArray(arr) ? arr : [];
+      const m = list.length > 0 ? list[list.length - 1] : null;
+      const msg = m !== null && typeof m === 'object' && 'message' in (m as Record<string, unknown>) ? (m as { message?: unknown }).message : null;
+      return typeof msg === 'string' ? msg.trim() : '';
+    };
+    if (typeof assistantId === 'number' && assistantId >= 0) {
+      try {
+        const one = get(assistantId, { role: 'assistant', hide_state: 'unhidden', include_swipes: true } as never);
+        const s = pick(one);
+        if (s.length > 0) return { text: s, via: 'id-unhidden' };
+      } catch { /* ignore */ }
+      try {
+        const oneAll = get(assistantId, { include_swipes: true } as never);
+        const s2 = pick(oneAll);
+        if (s2.length > 0) return { text: s2, via: 'id-all' };
+      } catch { /* ignore */ }
+    }
+    try {
+      const last = get(-1, { role: 'assistant', hide_state: 'unhidden' });
+      const s3 = pick(last);
+      if (s3.length > 0) return { text: s3, via: 'last-unhidden' };
+    } catch { /* ignore */ }
+    try {
+      const lastAll = get(-1, { role: 'assistant', hide_state: 'all' });
+      const s4 = pick(lastAll);
+      if (s4.length > 0) return { text: s4, via: 'last-all' };
+    } catch { /* ignore */ }
+    return { text: '', via: 'none' };
+  } catch {
+    return { text: '', via: 'none' };
+  }
+}
+
+export interface RoundSummaryInputs {
+  inputs: SummaryInputs;
+  aiVia: AssistantRead['via'];
+}
+
+export function resolveSummaryInputsForRound(
+  host: SummaryChatHost | null | undefined,
+  cached: CachedUserInput | null | undefined,
+  assistantId: number | null,
+): RoundSummaryInputs {
+  let raw = cached && cached.text.trim().length > 0 ? cached.text.trim().slice(0, 2000) : '';
+  if (!raw) {
+    try {
+      const base = readSummaryInputs(host, cached && typeof cached.messageId === 'number' ? cached.messageId : null);
+      raw = base.rawInput;
+    } catch { /* ignore */ }
+  }
+  const ai = readAssistantText(host, assistantId);
+  return { inputs: { rawInput: raw, aiText: ai.text }, aiVia: ai.via };
+}
+
+export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInjectResult, options?: { previewChars?: number; diag?: string }): string {
   const n = options && typeof options.previewChars === 'number' && options.previewChars > 4 ? Math.floor(options.previewChars) : 40;
   const rawLen = inputs.rawInput.trim().length;
   const aiLen = inputs.aiText.trim().length;
@@ -206,9 +277,10 @@ export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInject
     return `\u5df2\u6ce8\u5165\u603b\u7ed3 ${rawLen}+${aiLen}\u5b57${src}${prev}`;
   }
   const reason = result.reason ?? 'unknown';
-  if (reason === 'empty-input') return `\u8df3\u8fc7\uff1a\u7f3a\u8f93\u5165\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}`;
-  if (reason === 'no-inject-api') return `\u8df3\u8fc7\uff1a\u65e0\u6ce8\u5165API\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}`;
-  return `\u8df3\u8fc7\uff1a${reason}\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}`;
+  const diag = options && typeof options.diag === 'string' && options.diag.length > 0 ? `\uff08\u53d6\u6570\uff1a${options.diag}\uff09` : '';
+  if (reason === 'empty-input') return `\u8df3\u8fc7\uff1a\u7f3a\u8f93\u5165\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}${diag}`;
+  if (reason === 'no-inject-api') return `\u8df3\u8fc7\uff1a\u65e0\u6ce8\u5165API\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}${diag}`;
+  return `\u8df3\u8fc7\uff1a${reason}\uff08\u7528\u6237\u539f\u8bdd${rawLen}\u5b57/AI\u56de\u590d${aiLen}\u5b57\uff09${src}${diag}`;
 }
 export const SUMMARY_TIMEOUT_MS = 15000;
 export const SUMMARY_DIGEST_MAX = 200;

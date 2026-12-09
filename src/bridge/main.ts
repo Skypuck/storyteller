@@ -26,7 +26,7 @@ import { createOrchestrator } from './orchestrator';
 import { createInputSource, describeSource } from './input-source';
 import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
 import { mergeProbeValues } from './probe-merge';
-import { formatSummaryStatus, resolveSummaryInputsWithCache, runSummarySession, SUMMARY_TIMEOUT_MS, summaryRoundKey } from './summary-injector';
+import { formatSummaryStatus, isAssistantRole, resolveSummaryInputsForRound, runSummarySession, SUMMARY_TIMEOUT_MS, summaryRoundKey } from './summary-injector';
 
 /**
  * ============================================================================
@@ -284,7 +284,10 @@ export function startStorytellerBridge(
   let summarySeq = 0;
   let summaryInFlightKey: string | null = null;
   const summaryDoneKeys = new Set<string>();
-  const SUMMARY_RETRY_DELAYS = [600, 900];
+  const SUMMARY_RETRY_DELAYS = [700, 800, 1000];
+  let pendingAssistantId: number | null = null;
+  const emptyPendingKeys = new Set<string>();
+  const supplementUsedKeys = new Set<string>();
   const orchestrator = createOrchestrator({
     // P1 输入捕获（注入 getChatMessages，参数化便于后续替换）
     capture: (anchorChatId) => {
@@ -571,41 +574,69 @@ export function startStorytellerBridge(
     const v = readConfig('selfCheck.previewChars');
     return typeof v === 'number' && v > 4 ? Math.floor(v) : 40;
   };
-  const scheduleSummary = (): void => {
+  const scheduleSummary = (origin: 'ended' | 'received'): void => {
     try {
       if (readConfig('summary.enabled') === false) return;
       const seed = cachedUser ? { text: cachedUser.text, messageId: cachedUser.messageId } : null;
       const roundKey = summaryRoundKey(seed, '');
-      if (summaryInFlightKey === roundKey || summaryDoneKeys.has(roundKey)) return;
+      const hasId = cachedUser !== null && typeof cachedUser.messageId === 'number' && cachedUser.messageId >= 0;
+      if (summaryInFlightKey === roundKey) return;
+      if (hasId && supplementUsedKeys.has(roundKey)) return;
+      const needsSupplement = hasId && origin === 'received' && emptyPendingKeys.has(roundKey);
+      if (hasId && summaryDoneKeys.has(roundKey) && !needsSupplement) return;
+      if (needsSupplement) {
+        supplementUsedKeys.add(roundKey);
+        if (supplementUsedKeys.size > 20) {
+          const o = supplementUsedKeys.values().next().value;
+          if (typeof o === 'string') supplementUsedKeys.delete(o);
+        }
+        emptyPendingKeys.delete(roundKey);
+      }
       summaryInFlightKey = roundKey;
       const mySeq = ++summarySeq;
       void (async () => {
         try {
-          let inputs = resolveSummaryInputsWithCache(th, cachedUser);
-          if (inputs.aiText.trim().length === 0) {
-            await delayMs(SUMMARY_RETRY_DELAYS[0]);
+          let r0 = resolveSummaryInputsForRound(th, cachedUser, pendingAssistantId);
+          for (let i = 0; i < SUMMARY_RETRY_DELAYS.length && r0.inputs.aiText.trim().length === 0; i++) {
+            await delayMs(SUMMARY_RETRY_DELAYS[i]);
             if (mySeq !== summarySeq) return;
-            inputs = resolveSummaryInputsWithCache(th, cachedUser);
-          }
-          if (inputs.aiText.trim().length === 0) {
-            await delayMs(SUMMARY_RETRY_DELAYS[1]);
-            if (mySeq !== summarySeq) return;
-            inputs = resolveSummaryInputsWithCache(th, cachedUser);
+            r0 = resolveSummaryInputsForRound(th, cachedUser, pendingAssistantId);
           }
           if (mySeq !== summarySeq) return;
-          const result = await runSummarySession(th, inputs, { model: readConfig('summary.model'), timeoutMs: SUMMARY_TIMEOUT_MS });
+          const diag = r0.aiVia + (pendingAssistantId !== null ? ' id=' + pendingAssistantId : '');
+          if (r0.inputs.aiText.trim().length === 0) {
+            try {
+              selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(r0.inputs, { injected: false, via: 'preset', reason: 'empty-input' }, { previewChars: previewCharsForSummary(), diag }) };
+              refreshOverlay();
+            } catch { /* ignore */ }
+            try {
+              if (hasId) {
+                emptyPendingKeys.add(roundKey);
+                if (emptyPendingKeys.size > 20) {
+                  const oe = emptyPendingKeys.values().next().value;
+                  if (typeof oe === 'string') emptyPendingKeys.delete(oe);
+                }
+              }
+            } catch { /* ignore */ }
+            return;
+          }
+          const result = await runSummarySession(th, r0.inputs, { model: readConfig('summary.model'), timeoutMs: SUMMARY_TIMEOUT_MS });
           try {
-            selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(inputs, result, { previewChars: previewCharsForSummary() }) };
+            selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(r0.inputs, result, { previewChars: previewCharsForSummary(), diag }) };
             refreshOverlay();
           } catch { /* ignore */ }
           try {
-            summaryDoneKeys.add(roundKey);
-            if (summaryDoneKeys.size > 20) {
-              const oldest = summaryDoneKeys.values().next().value;
-              if (typeof oldest === 'string') summaryDoneKeys.delete(oldest);
+            if (hasId) {
+              summaryDoneKeys.add(roundKey);
+              if (summaryDoneKeys.size > 20) {
+                const oldest = summaryDoneKeys.values().next().value;
+                if (typeof oldest === 'string') summaryDoneKeys.delete(oldest);
+              }
             }
+            emptyPendingKeys.delete(roundKey);
           } catch { /* ignore */ }
           cachedUser = null;
+          pendingAssistantId = null;
         } catch { /* ignore */ }
         finally {
           if (mySeq === summarySeq) summaryInFlightKey = null;
@@ -614,7 +645,7 @@ export function startStorytellerBridge(
     } catch { /* ignore */ }
   };
   channel.on(EVENTS.GENERATION_ENDED, () => {
-    scheduleSummary();
+    scheduleSummary('ended');
   });
   channel.on(EVENTS.MESSAGE_RECEIVED, (...args: unknown[]) => {
     try {
@@ -623,11 +654,11 @@ export function startStorytellerBridge(
       let role: unknown = null;
       try {
         const msgs = th.getChatMessages(id, { include_swipes: true } as never) as Array<{ role?: string }>;
-
         role = Array.isArray(msgs) && msgs.length > 0 ? msgs[0].role : null;
       } catch { return; }
-      if (role !== 'assistant') return;
-      scheduleSummary();
+      if (!isAssistantRole(role)) return;
+      pendingAssistantId = id;
+      scheduleSummary('received');
     } catch { /* ignore */ }
   });
 

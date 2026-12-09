@@ -102,3 +102,7 @@
 - **Fix**: cachedUser补raw + 双触发(ENDED+assistant RECEIVED)+600/1500ms延迟重读 + 按轮去重(20封顶) + capturing取消防串轮; R2回退拼接保留, 非阻塞, 超时封顶.
 - **Labels**: writeBack组装kind+preview (复用previewChars); 总结行写清来源用户楼+AI回复 + 预览; 只改字符串, 不动定位逻辑/五步链/时序乙. hide/main不动.
 - **Verify**: `npm run check` 16 files / 229 tests green (+6); `npm run build` dual OK + fresh bundle with branch.
+
+## M2 rework-5 AI zero fix 2026-12-09 (feat/context-memory, owner-approved + Reviewer 5 conditions)
+- **Fix**: by-id direct read (unhidden then all on same msg) + -1 fallback; 700/800/1000 retries (2.5s cap); empty-ai skip with diag, no done/cache-clear, one supplement per round overwriting same slot; id-key dedup only.
+- **Verify**: `npm run check` 16 files / 235 tests green (+6); `npm run build` dual OK (dist 118.02kB) + fresh bundle with branch. hide/main untouched.

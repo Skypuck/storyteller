@@ -192,3 +192,52 @@ export const RecallHitSchema = z.object({
   score: z.number(),
 });
 export type RecallHit = z.infer<typeof RecallHitSchema>;
+// ============================================================================
+// 三合一第一批（M2）：向量端点 + 双写契约（纯数据类型，无 Dexie/网络/window）
+// 依据：Investigator 网关形状（OpenAI 兼容 POST {model,input}，Bearer 可空，
+// 失败回退确定性 R2）；owner 拍：超时 15s、dexie 已批、三合一一次上线。
+// ============================================================================
+
+/** 向量网关超时（单一来源，ms；owner 拍 15s） */
+export const VECTOR_TIMEOUT_MS = 15000;
+
+/** 向量端点配置（owner 可给 URL/key/模型名；全空 = 关闭向量，只走确定性） */
+export const VectorEndpointSchema = z.object({
+  /** 网关 URL（空 = 未配置，关闭向量） */
+  url: z.string().max(500),
+  /** API Key（可空；非空才发 Authorization: Bearer） */
+  apiKey: z.string().max(500),
+  /** 模型名（空 = 未配置） */
+  model: z.string().max(120),
+  /** 总开关（false = 强制只走确定性） */
+  enabled: z.boolean(),
+});
+export type VectorEndpoint = z.infer<typeof VectorEndpointSchema>;
+
+/** 向量请求（纯形状，对应网关 POST {model, input}） */
+export const VectorRequestSchema = z.object({
+  endpoint: z.string().min(1).max(500),
+  model: z.string().min(1).max(120),
+  input: z.array(z.string().min(1).max(2000)).min(1).max(64),
+  apiKey: z.string().max(500).optional(),
+});
+export type VectorRequest = z.infer<typeof VectorRequestSchema>;
+
+/** 回合双写载荷（总结 → 表格 + Wiki，按轮整体覆盖） */
+export const RoundWriteSchema = z.object({
+  round: z.number().int().min(1),
+  rows: z.array(MemoryTableRowSchema).max(200),
+  wikis: z.array(WikiEntrySchema).max(200),
+  /** 被替代的上一轮（回滚/覆盖链路用） */
+  supersededRound: z.number().int().min(1).optional(),
+});
+export type RoundWrite = z.infer<typeof RoundWriteSchema>;
+
+/** 双写结果（bridge 落盘后回填自检用） */
+export const WriteResultSchema = z.object({
+  round: z.number().int().min(1),
+  tableCount: z.number().int().min(0),
+  wikiCount: z.number().int().min(0),
+  supersededRound: z.number().int().min(1).optional(),
+});
+export type WriteResult = z.infer<typeof WriteResultSchema>;

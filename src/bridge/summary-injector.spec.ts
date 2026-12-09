@@ -140,3 +140,46 @@ describe('resolveSummaryInputsWithCache + summaryRoundKey (m2 rework-4)', () => 
     expect(s).toContain('0123456789');
   });
 });
+
+
+describe('readAssistantText + resolveForRound + diag (m2 rework-5)', () => {
+  it('by-id unhidden hit', async () => {
+    const m = await import('./summary-injector');
+    const host = { getChatMessages: (id: unknown) => [{ message_id: 12, role: 'assistant', message: 'ai hello' }] as never };
+    const r2 = m.readAssistantText(host, 12);
+    expect(r2.text).toBe('ai hello');
+    expect(r2.via).toBe('id-unhidden');
+  });
+  it('by-id all fallback when unhidden filtered', async () => {
+    const m = await import('./summary-injector');
+    const host = { getChatMessages: (id: unknown, o?: { hide_state?: string }) => (o && o.hide_state === 'unhidden' ? [] : [{ message_id: 12, role: 'assistant', message: 'hidden ai' }]) as never };
+    const r2 = m.readAssistantText(host, 12);
+    expect(r2.text).toBe('hidden ai');
+    expect(r2.via).toBe('id-all');
+  });
+  it('last fallback and none', async () => {
+    const m = await import('./summary-injector');
+    const host = { getChatMessages: (id: unknown, o?: { hide_state?: string }) => (id === -1 && (!o || o.hide_state === 'unhidden') ? [] : id === -1 ? [{ message_id: 9, role: 'assistant', message: 'last ai' }] : []) as never };
+    expect(m.readAssistantText(host, null).via).toBe('last-all');
+    expect(m.readAssistantText({ getChatMessages: () => [] as never }, null).via).toBe('none');
+  });
+  it('round resolver uses cache raw + by-id ai', async () => {
+    const m = await import('./summary-injector');
+    const host = { getChatMessages: (id: unknown) => (id === 12 ? [{ message_id: 12, role: 'assistant', message: 'ai word' }] : []) as never };
+    const r2 = m.resolveSummaryInputsForRound(host, { text: 'user words here', messageId: 7 }, 12);
+    expect(r2.inputs.rawInput).toBe('user words here');
+    expect(r2.inputs.aiText).toBe('ai word');
+  });
+  it('isAssistantRole guards received', async () => {
+    const m = await import('./summary-injector');
+    expect(m.isAssistantRole('assistant')).toBe(true);
+    expect(m.isAssistantRole('user')).toBe(false);
+  });
+  it('skip line carries diag, success line has no diag tag', async () => {
+    const m = await import('./summary-injector');
+    const skip = m.formatSummaryStatus({ rawInput: '', aiText: '' }, { injected: false, via: 'preset', reason: 'empty-input' }, { previewChars: 40, diag: 'id-all id=12' });
+    expect(skip).toContain('id=12');
+    const ok = m.formatSummaryStatus({ rawInput: 'hi', aiText: 'yo' }, { injected: true, via: 'preset', preview: 'abc' });
+    expect(ok).toContain('2+2');
+  });
+});

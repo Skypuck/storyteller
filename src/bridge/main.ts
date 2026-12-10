@@ -626,17 +626,29 @@ export function startStorytellerBridge(
             refreshOverlay();
           } catch { /* ignore */ }
           try {
-            if (hasId) {
+            if (hasId && result.injected) {
               summaryDoneKeys.add(roundKey);
               if (summaryDoneKeys.size > 20) {
                 const oldest = summaryDoneKeys.values().next().value;
                 if (typeof oldest === 'string') summaryDoneKeys.delete(oldest);
               }
             }
-            emptyPendingKeys.delete(roundKey);
+            if (result.injected) {
+              emptyPendingKeys.delete(roundKey);
+            } else if (hasId) {
+              // 未注入（缺一侧）：留待 received 补充一次，不标记完成。
+              emptyPendingKeys.add(roundKey);
+              if (emptyPendingKeys.size > 20) {
+                const oe = emptyPendingKeys.values().next().value;
+                if (typeof oe === 'string') emptyPendingKeys.delete(oe);
+              }
+            }
           } catch { /* ignore */ }
-          cachedUser = null;
-          pendingAssistantId = null;
+          // 只在成功注入后清缓存；未注入保留用户原话供 received 补充。
+          if (result.injected) {
+            cachedUser = null;
+            pendingAssistantId = null;
+          }
         } catch { /* ignore */ }
         finally {
           if (mySeq === summarySeq) summaryInFlightKey = null;

@@ -46,21 +46,39 @@ export function readSummaryInputs(
   try {
     if (!host || typeof host.getChatMessages !== 'function') return { rawInput: '', aiText: '' };
     const get = host.getChatMessages.bind(host);
+    // 用户原话三级取数（禁止 0+N）：① 锚点 id（unhidden→all）
+    // ② 最新用户楼 unhidden ③ 最新用户楼 all（楼层可能被 hide 但内容仍在）。
+    const pickUser = (arr: unknown): string => {
+      const list = Array.isArray(arr) ? arr : [];
+      const m = list.length > 0 ? list[list.length - 1] : null;
+      const msg = m !== null && typeof m === 'object' && 'message' in (m as Record<string, unknown>) ? (m as { message?: unknown }).message : null;
+      return typeof msg === 'string' ? msg.trim() : '';
+    };
     let raw = '';
     if (anchorId !== null && anchorId >= 0) {
       try {
-        const byId = get(anchorId, { role: 'user', hide_state: 'unhidden' });
-        const m = Array.isArray(byId) ? byId[0] : null;
-        if (m && typeof m.message === 'string') raw = m.message.trim();
+        raw = pickUser(get(anchorId, { role: 'user', hide_state: 'unhidden' }));
+      } catch {
+        /* ignore */
+      }
+      if (!raw) {
+        try {
+          raw = pickUser(get(anchorId, { role: 'user', hide_state: 'all' } as never));
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (!raw) {
+      try {
+        raw = pickUser(get(-1, { role: 'user', hide_state: 'unhidden' }));
       } catch {
         /* ignore */
       }
     }
     if (!raw) {
       try {
-        const latest = get(-1, { role: 'user', hide_state: 'unhidden' });
-        const m = Array.isArray(latest) && latest.length > 0 ? latest[latest.length - 1] : null;
-        if (m && typeof m.message === 'string') raw = m.message.trim();
+        raw = pickUser(get(-1, { role: 'user', hide_state: 'all' }));
       } catch {
         /* ignore */
       }
@@ -152,7 +170,8 @@ export function injectSummary(
 ): SummaryInjectResult {
   const raw = typeof block.rawInput === 'string' ? block.rawInput.trim() : '';
   const ai = typeof block.aiText === 'string' ? block.aiText.trim() : '';
-  if (raw.length === 0 && ai.length === 0) {
+  // both-required：任一侧为空即跳过，禁止 0+N 注入（owner 实测要求）。
+  if (raw.length === 0 || ai.length === 0) {
     return { injected: false, via: 'preset', reason: 'empty-input' };
   }
   if (!host || typeof host.injectPrompts !== 'function') {
@@ -312,7 +331,8 @@ export async function runSummarySession(
 ): Promise<SummaryInjectResult> {
   const raw = inputs.rawInput.trim();
   const ai = inputs.aiText.trim();
-  if (raw.length === 0 && ai.length === 0) {
+  // both-required：任一侧为空即跳过，禁止 0+N（owner 实测要求）。
+  if (raw.length === 0 || ai.length === 0) {
     return { injected: false, via: 'preset', reason: 'empty-input' };
   }
   const fallback = (): SummaryInjectResult =>

@@ -182,4 +182,27 @@ describe('readAssistantText + resolveForRound + diag (m2 rework-5)', () => {
     const ok = m.formatSummaryStatus({ rawInput: 'hi', aiText: 'yo' }, { injected: true, via: 'preset', preview: 'abc' });
     expect(ok).toContain('2+2');
   });
+  it('both-required: 0+N 决不注入（injectSummary）', async () => {
+    const m = await import('./summary-injector');
+    let called = 0;
+    const host = { injectPrompts: () => { called++; return {}; } };
+    expect(m.injectSummary(host, { rawInput: '', aiText: 'ai only' }).injected).toBe(false);
+    expect(m.injectSummary(host, { rawInput: 'user only', aiText: '' }).injected).toBe(false);
+    expect(called).toBe(0);
+    expect(m.injectSummary(host, { rawInput: 'u', aiText: 'a' }).injected).toBe(true);
+  });
+  it('both-required: runSummarySession 缺一侧直接跳过', async () => {
+    const m = await import('./summary-injector');
+    const r = await m.runSummarySession({}, { rawInput: '', aiText: 'ai only' }, { model: 'm' });
+    expect(r.injected).toBe(false);
+    expect(r.reason).toBe('empty-input');
+  });
+  it('用户侧三级取数：unhidden 无则退 all', async () => {
+    const m = await import('./summary-injector');
+    const host = {
+      getChatMessages: (id: unknown, o?: { hide_state?: string }) =>
+        (o && o.hide_state === 'unhidden' ? [] : [{ message_id: 3, role: 'user', message: 'hidden user' }]) as never,
+    };
+    expect(m.readSummaryInputs(host, 3).rawInput).toBe('hidden user');
+  });
 });

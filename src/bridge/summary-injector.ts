@@ -122,6 +122,8 @@ export interface SummaryInjectResult {
   preview?: string;
   /** 未注入原因（诊断用）。 */
   reason?: string;
+  /** deliver='return' 时交回的总结文本（走同一组装链，不占独立槽位）。 */
+  text?: string;
 }
 
 /** 预设槽位 id（固定，幂等覆盖而非堆叠）。 */
@@ -308,6 +310,12 @@ export interface SummarySessionOptions {
   slotId?: string;
   model?: string;
   timeoutMs?: number;
+  /**
+   * 交付方式：
+   * - 'preset'（默认）：旧行为，写独立 injectPrompts 槽位；
+   * - 'return'：不占槽位，把总结文本交回调用方，并入同一提示词组装链。
+   */
+  deliver?: 'preset' | 'return';
 }
 export interface SummaryGenerateHost {
   generateRaw?: (config: unknown) => Promise<unknown>;
@@ -335,8 +343,14 @@ export async function runSummarySession(
   if (raw.length === 0 || ai.length === 0) {
     return { injected: false, via: 'preset', reason: 'empty-input' };
   }
-  const fallback = (): SummaryInjectResult =>
-    injectSummary(host, { rawInput: raw, aiText: ai }, { slotId: options.slotId });
+  const deliver = options.deliver ?? 'preset';
+  const fallback = (): SummaryInjectResult => {
+    if (deliver === 'return') {
+      const text = buildSummaryText({ rawInput: raw, aiText: ai });
+      return { injected: true, via: 'preset', text, preview: text.slice(0, 40) };
+    }
+    return injectSummary(host, { rawInput: raw, aiText: ai }, { slotId: options.slotId });
+  };
   const model = (options.model ?? '').trim();
   if (model.length === 0) return fallback();
   const gen = (host as SummaryGenerateHost | null | undefined)?.generateRaw;
@@ -361,6 +375,9 @@ export async function runSummarySession(
     const digest = parsed.data.length > SUMMARY_DIGEST_MAX
       ? parsed.data.slice(0, SUMMARY_DIGEST_MAX - 1).trimEnd() + '...'
       : parsed.data;
+    if (deliver === 'return') {
+      return { injected: true, via: 'preset', text: digest, preview: digest.slice(0, 40) };
+    }
     return injectSummaryText(host, digest, { slotId: options.slotId });
   } catch {
     return fallback();

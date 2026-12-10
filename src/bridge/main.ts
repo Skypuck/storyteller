@@ -26,6 +26,8 @@ import { createOrchestrator } from './orchestrator';
 import { createInputSource, describeSource } from './input-source';
 import { writeBack as writeBackPort, type SendingMessageLike } from './write-back';
 import { mergeProbeValues } from './probe-merge';
+import { buildRecallContext } from './recall-service';
+import { getMemoryStore } from './memory-store';
 import { formatSummaryStatus, isAssistantRole, resolveSummaryInputsForRound, runSummarySession, SUMMARY_TIMEOUT_MS, summaryRoundKey } from './summary-injector';
 
 /**
@@ -282,6 +284,10 @@ export function startStorytellerBridge(
   // —— S5（docs/11）：提炼编排器为独立部件，main 只做装配 ——
   let cachedUser: { text: string; messageId: number | null } | null = null;
   let summarySeq = 0;
+  /** 历史总结（与召回同链注入，不再占独立槽位）。 */
+  const summaryContext: string[] = [];
+  /** 最近一轮召回（楼层清洗面板展示）。 */
+  let lastRecall: { count: number; lines: string[] } | undefined;
   let summaryInFlightKey: string | null = null;
   const summaryDoneKeys = new Set<string>();
   const SUMMARY_RETRY_DELAYS = [700, 800, 1000];
@@ -300,6 +306,32 @@ export function startStorytellerBridge(
       // 配置：清洗模型（自由文本，空 = 用主模型；填了则作为自定义模型名传给 custom_api）
       const modelSel = String(readConfig('cleanse.model') ?? '').trim();
       const customApi = modelSel.length > 0 ? { model: modelSel } : undefined;
+      // 先召回（双轨：表格 + Wiki + 总结），再清洗定 DC（owner 定顺序；失败即空，不阻塞）
+      let recallLines: string[] = [];
+      try {
+        recallLines = await buildRecallContext(
+          rawInput,
+          {
+            enabled: readConfig('memory.recall.enabled'),
+            tableTopN: readConfig('memory.recall.topN'),
+            wikiTopN: readConfig('memory.recall.wikiTopN'),
+            maxChars: readConfig('memory.recall.maxChars'),
+            vector: {
+              enabled: readConfig('memory.vector.enabled'),
+              url: readConfig('memory.vector.url'),
+              apiKey: readConfig('memory.vector.apiKey'),
+              model: readConfig('memory.vector.model'),
+            },
+          },
+          {
+            loadStructured: () => getMemoryStore().loadStructuredCandidates(),
+            loadRecentRounds: (n) => getMemoryStore().getRecentRounds(n),
+          },
+        );
+      } catch {
+        recallLines = [];
+      }
+      lastRecall = recallLines.length > 0 ? { count: recallLines.length, lines: recallLines } : undefined;
       const outcome = await runCleansingSession(th, rawInput, {
         difficulty: liveConfig.difficulty,
         targetDC: liveConfig.targetDC,
@@ -313,6 +345,8 @@ export function startStorytellerBridge(
         maxChatHistory: readConfig('cleanse.maxChatHistory'),
         temperature: readConfig('cleanse.temperature'),
         defaultAdvantageState: readConfig('d20.advantageRule'),
+        recallContext: recallLines,
+        summaryContext,
       });
       // 把完整结果暂存，供 adjudicate 取用（行为等价重构：不拆散 runCleansingSession）
       pendingOutcome = outcome;
@@ -374,6 +408,7 @@ export function startStorytellerBridge(
             writeBackText: e.writeBackText,
             cleansed: e.cleansed,
             diag: e.diag,
+            recall: lastRecall,
           };
         } else {
           const data: FloorEntryData = {
@@ -385,6 +420,7 @@ export function startStorytellerBridge(
             writeBackText: e.writeBackText,
             cleansed: e.cleansed,
             diag: e.diag,
+            recall: lastRecall,
           };
           floorEntries.set(e.messageId, data);
         // R3 持久化（docs/12 §2.6）：写进 message.extra.storyteller，跟随楼层保存；
@@ -604,6 +640,7 @@ export function startStorytellerBridge(
           }
           if (mySeq !== summarySeq) return;
           const diag = r0.aiVia + (pendingAssistantId !== null ? ' id=' + pendingAssistantId : '');
+          const anchorId = cachedUser && typeof cachedUser.messageId === 'number' ? cachedUser.messageId : null;
           if (r0.inputs.aiText.trim().length === 0) {
             try {
               selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(r0.inputs, { injected: false, via: 'preset', reason: 'empty-input' }, { previewChars: previewCharsForSummary(), diag }) };
@@ -620,11 +657,38 @@ export function startStorytellerBridge(
             } catch { /* ignore */ }
             return;
           }
-          const result = await runSummarySession(th, r0.inputs, { model: readConfig('summary.model'), timeoutMs: SUMMARY_TIMEOUT_MS });
+          // deliver='return'：不写独立 injectPrompts 槽位，总结文本并入同一条组装链（下一轮 refinePrompt/compose）。
+          const result = await runSummarySession(th, r0.inputs, {
+            model: readConfig('summary.model'),
+            timeoutMs: SUMMARY_TIMEOUT_MS,
+            deliver: 'return',
+          });
           try {
             selfCheck = { ...selfCheck, lastSummary: formatSummaryStatus(r0.inputs, result, { previewChars: previewCharsForSummary(), diag }) };
             refreshOverlay();
           } catch { /* ignore */ }
+          if (result.text) {
+            // 同链上下文（下一轮组装时注入；上限 6 条防膨胀）
+            summaryContext.push(result.text.slice(0, 200));
+            if (summaryContext.length > 6) summaryContext.shift();
+            // 双写：回合日志 + Wiki（Dexie；失败回退内存，不阻塞主链）
+            let dualWrite = '未落盘';
+            try {
+              const roundNo = await getMemoryStore().logRound(r0.inputs.rawInput, r0.inputs.aiText, result.text);
+              if (roundNo !== null) dualWrite = `第${roundNo}回合：表格 0 行 · Wiki 1 条（回合_${roundNo}）`;
+            } catch { /* ignore */ }
+            // 楼层面板补本轮总结与双写变化（可确认 UI）
+            if (anchorId !== null) {
+              const prev = floorEntries.get(anchorId);
+              if (prev) {
+                const upd: FloorEntryData = { ...prev, summary: result.text, dualWrite };
+                floorEntries.set(anchorId, upd);
+                try {
+                  mountFloorEntry(th, upd);
+                } catch { /* ignore */ }
+              }
+            }
+          }
           try {
             if (hasId && result.injected) {
               summaryDoneKeys.add(roundKey);

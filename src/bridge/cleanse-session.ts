@@ -53,6 +53,8 @@ export interface CleanseSessionOptions {
   defaultAdvantageState?: 'normal' | 'advantage' | 'disadvantage';
   /** recall (optional, passthrough to kernel). */
   recallContext?: string[];
+  /** summary context (optional, same chain as recall). */
+  summaryContext?: string[];
 }
 
 /** 清洗会话产出（保持旧结构，调用方零改动）。 */
@@ -112,6 +114,7 @@ export async function runCleansingSession(
         defaultAdvantageState: options.defaultAdvantageState,
         maxChatHistory: options.maxChatHistory,
         recallContext: options.recallContext,
+        summaryContext: options.summaryContext,
         temperature: options.temperature,
         customApi: options.customApi,
       },

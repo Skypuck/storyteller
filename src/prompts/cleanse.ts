@@ -43,6 +43,8 @@ export interface ComposeCleansedInputParams {
   success: boolean;
   delta: number;
   critType: 'none' | 'nat20' | 'nat1';
+  /** 历史总结（与召回同链注入；可选，缺省不显示）。 */
+  summaryContext?: string[];
 }
 
 export function composeCleansedUserInput(params: ComposeCleansedInputParams): string {
@@ -55,14 +57,20 @@ export function composeCleansedUserInput(params: ComposeCleansedInputParams): st
     success,
     delta,
     critType,
+    summaryContext,
   } = params;
   const critWord =
     critType === 'nat20' ? '（自然20 大成功）' : critType === 'nat1' ? '（自然1 大失败）' : '';
+  const summaryBlock =
+    summaryContext && summaryContext.length > 0
+      ? ['', '【历史总结（供参考，不得改写本轮结局）】', ...summaryContext.map((s, i) => `- [${i + 1}] ${s}`)]
+      : [];
   return [
     cleansedText,
     '',
     '【已完成的裁定（必须遵守，不得改写结局）】',
     `行动：${actionDescription}`,
     `裁决：${difficultyLabel}档 · 掷 ${finalRoll}${critWord} vs DC ${targetDC} → ${success ? '成功' : '失败'} · 程度 ${delta}`,
+    ...summaryBlock,
   ].join('\n');
 }

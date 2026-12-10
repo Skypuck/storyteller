@@ -29,6 +29,12 @@ export interface FloorEntryData {
   cleansed: boolean;
   /** 诊断：命中事件 / 挂载位置 / 探针摘要。 */
   diag: string;
+  /** 本轮召回（条数与来源行；可选）。 */
+  recall?: { count: number; lines: string[] };
+  /** 本轮总结内容（可选）。 */
+  summary?: string;
+  /** 双写结果（表格 / Wiki 变化；可选）。 */
+  dualWrite?: string;
 }
 
 const DIFFICULTY_LABELS: Record<0 | 1 | 2, string> = { 0: '休闲', 1: '标准', 2: '铁人' };
@@ -50,6 +56,13 @@ export function renderFloorEntryHtml(data: FloorEntryData): string {
   const roll = data.diceResult
     ? `掷 ${data.diceResult.finalRoll} / DC ${data.judgment?.targetDC ?? '?'} · ${data.diceResult.success ? '成功' : '失败'} · 程度 ${data.diceResult.delta}`
     : '未掷骰';
+  const section = (title: string, body: string, color = '#cfd6e6'): string =>
+    `<div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">${esc(title)}</div><div style="font-size:12px;white-space:pre-wrap;color:${color}">${esc(body)}</div>`;
+  const recallHtml = data.recall
+    ? `<div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">本轮召回（${data.recall.count} 条）</div><div style="font-size:12px;white-space:pre-wrap;color:#cfd6e6">${data.recall.lines.map((l) => esc(l)).join('\n')}</div>`
+    : '';
+  const summaryHtml = data.summary ? section('本轮总结', data.summary) : '';
+  const dualWriteHtml = data.dualWrite ? section('双写变化', data.dualWrite, '#7bd88f') : '';
 
   const judgmentRows = data.judgment
     ? [
@@ -86,6 +99,9 @@ export function renderFloorEntryHtml(data: FloorEntryData): string {
       <div style="font-size:12px;color:#cfd6e6">${judgmentRows}</div>
       <div style="color:#8a93a8;font-size:12px;margin:8px 0 2px">掷骰结果</div>
       <div style="font-size:12px;color:${data.diceResult?.success ? '#7bd88f' : '#ff7b72'}">${esc(roll)}</div>
+      ${recallHtml}
+      ${summaryHtml}
+      ${dualWriteHtml}
       <div style="color:#5f6779;font-size:11px;margin-top:8px;white-space:pre-wrap">诊断：${esc(data.diag)}</div>
     </div>
   </details>`;

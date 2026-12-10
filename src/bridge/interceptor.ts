@@ -27,7 +27,7 @@ import { EVENTS } from './events';
 import type { EventChannel } from './channel-types';
 import { DEFAULT_CONFIG, type StorytellerConfig } from '../config/settings';
 import { hideOldFloors } from './context-trim';
-import { injectSummary, readSummaryInputs } from './summary-injector';
+import { readSummaryInputs } from './summary-injector';
 import {
   findWriteBackIndex,
   messageText,
@@ -375,31 +375,19 @@ export function installPromptInterceptors(
     record(EVENTS.GENERATE_AFTER_DATA, `观测（不写回）：prompt 数组 ${arrayShape(data.prompt)}`);
   });
 
-  // ④ AI 回复到达 —— **总结注入（无损先行）**：用「本轮用户原话 + 本轮 AI 回复」组总结，
-  //   经 injectPrompts 预设槽位注入（与 PROMPT_READY 的 eventData.chat 原地改写是两条通道，
-  //   目标不同 → 无论挂载顺序如何都不会互相覆盖）。
+  // ④ AI 回复到达 —— **只观测**：总结由主链在回合结束生成，并入同一条提示词组装链
+  //   （refinePrompt / composeCleansedUserInput），不再写独立 injectPrompts 槽位。
   //   同步执行、不返回 promise（不进 await 链）；try/catch 包住，失败跳过（R2）。
   attach(EVENTS.MESSAGE_RECEIVED, () => {
     try {
       const chatHost = th as unknown as Parameters<typeof readSummaryInputs>[0];
       const { rawInput, aiText } = readSummaryInputs(chatHost, lastSentChatId);
-      if (!rawInput || !aiText) {
-        record(EVENTS.MESSAGE_RECEIVED, '缺少用户原文或 AI 回复，跳过总结');
-        return;
-      }
-      const summaryHost = th as unknown as Parameters<typeof injectSummary>[0];
-      const r = injectSummary(
-        summaryHost,
-        { messageId: lastSentChatId, rawInput, aiText, createdAt: Date.now(), source: 'user+ai' },
-      );
       record(
         EVENTS.MESSAGE_RECEIVED,
-        r.injected
-          ? `已注入总结（preset 槽位「storyteller-summary」）：『${rawInput.slice(0, 12)}…』+『${aiText.slice(0, 12)}…』`
-          : `总结未注入（${r.reason ?? '未知'}）`,
+        `总结输入观测：用户${rawInput.length}字/AI${aiText.length}字（同链注入，不占独立槽位）`,
       );
     } catch (err) {
-      record(EVENTS.MESSAGE_RECEIVED, `总结注入异常，已跳过：${String(err)}`);
+      record(EVENTS.MESSAGE_RECEIVED, `总结观测异常，已跳过：${String(err)}`);
     }
   });
 

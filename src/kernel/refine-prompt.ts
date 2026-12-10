@@ -63,6 +63,8 @@ export interface RefineParams {
   customApi?: Record<string, unknown>;
   /** 召回上下文（可选，双轨召回 TopN 文本；缺省=老单输入直通）。 */
   recallContext?: string[];
+  /** 历史总结（可选，与召回同链；缺省不注入）。 */
+  summaryContext?: string[];
 }
 
 /** 内核产物：修剪后的判定 + 工具链结果 + 有效提示词。 */
@@ -178,6 +180,7 @@ export async function refinePrompt(
     success: diceResult.success,
     delta: diceResult.delta,
     critType: diceResult.critType,
+    summaryContext: params.summaryContext,
   });
 
   return { judgment, request, diceResult, writeBackText, generateRawSource: resolved.source };

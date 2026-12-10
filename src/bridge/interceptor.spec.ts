@@ -480,7 +480,7 @@ describe('M2 上下文记忆 — 总结注入（message_received）与旧楼层�
     injectPrompts: vi.fn(() => ({})),
   });
 
-  it('message_received 时用「用户原话 + AI 回复」注入总结（preset 槽位，不碰 chat 数组）', async () => {
+  it('message_received 只观测总结输入，不再写独立 preset 槽位（item 3）', async () => {
     const channel = stubChannel() as TestChannel;
     const th = summaryTh('我想撬门', '门开了');
     const handler = okHandler('X');
@@ -488,19 +488,12 @@ describe('M2 上下文记忆 — 总结注入（message_received）与旧楼层�
     await channel.emit('message_sent', 3);
     const before = JSON.stringify([{ role: 'user', content: 'x' }]);
     await channel.emit('message_received', { message_id: 4 });
-    // 走 injectPrompts 预设槽位
-    expect(th.injectPrompts).toHaveBeenCalledTimes(1);
-    const prompts = (th.injectPrompts as ReturnType<typeof vi.fn>).mock.calls[0][0] as Array<{
-      id: string;
-      content: string;
-    }>;
-    expect(prompts[0].id).toBe('storyteller-summary');
-    expect(prompts[0].content).toContain('我想撬门');
-    expect(prompts[0].content).toContain('门开了');
+    // 总结改走同一条组装链（主链回合结束），拦截器不再注入独立槽位
+    expect(th.injectPrompts).not.toHaveBeenCalled();
     expect(JSON.stringify([{ role: 'user', content: 'x' }])).toBe(before); // 未动任何数组
   });
 
-  it('缺 AI 回复时跳过总结（不注入、不崩）', async () => {
+  it('缺 AI 回复时也不注入、不崩', async () => {
     const channel = stubChannel() as TestChannel;
     const th = summaryTh('我想撬门', '');
     installPromptInterceptors(channel, th, okHandler('X'));

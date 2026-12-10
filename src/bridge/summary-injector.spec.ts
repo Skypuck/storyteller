@@ -205,4 +205,13 @@ describe('readAssistantText + resolveForRound + diag (m2 rework-5)', () => {
     };
     expect(m.readSummaryInputs(host, 3).rawInput).toBe('hidden user');
   });
+  it('deliver=return：交回总结文本，不写独立槽位（item 3）', async () => {
+    const m = await import('./summary-injector');
+    let called = 0;
+    const host = { injectPrompts: () => { called++; return {}; } };
+    const r = await m.runSummarySession(host, { rawInput: '我想撬门', aiText: '门开了' }, { deliver: 'return' });
+    expect(r.injected).toBe(true);
+    expect(r.text ?? '').toContain('我想撬门');
+    expect(called).toBe(0);
+  });
 });

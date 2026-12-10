@@ -106,3 +106,9 @@
 ## M2 rework-5 AI zero fix 2026-12-09 (feat/context-memory, owner-approved + Reviewer 5 conditions)
 - **Fix**: by-id direct read (unhidden then all on same msg) + -1 fallback; 700/800/1000 retries (2.5s cap); empty-ai skip with diag, no done/cache-clear, one supplement per round overwriting same slot; id-key dedup only.
 - **Verify**: `npm run check` 16 files / 235 tests green (+6); `npm run build` dual OK (dist 118.02kB) + fresh bundle with branch. hide/main untouched.
+
+## M2 三合一进展（2026-12-10）
+- 已落盘（feat/context-memory bd16c2b）：向量端点/双写契约（421ab80），向量四项配置+面板、vector-client、memory-store（Dexie）、recall-service、dual-write 提示词+18 例单测（bd16c2b）。
+- 质量门：`npm run check` 22 文件 / 261 用例绿；`npm run build` 双产物 ok（dist 119.39kB，根 index.js 119418B）。
+- main 保持 0d86568 未动；hide/is_system、五步链、时序乙未动。
+- 下一步：把 recall 与回合双写接进 main 运行时（非阻塞），双写结果回填自检区；隐藏语义待 ADR。

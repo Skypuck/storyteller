@@ -313,8 +313,8 @@ export interface SummarySessionOptions {
   timeoutMs?: number;
   /**
    * 交付方式：
-   * - 'preset'（默认）：旧行为，写独立 injectPrompts 槽位；
-   * - 'return'：不占槽位，把总结文本交回调用方，并入同一提示词组装链。
+   * - 'return'（默认，生产路径）：不占槽位，把总结文本交回调用方，并入同一提示词组装链；
+   * - 'preset'：仅兼容/测试用的旧行为，写独立 injectPrompts 槽位，必须显式传才生效。
    */
   deliver?: 'preset' | 'return';
 }
@@ -344,7 +344,8 @@ export async function runSummarySession(
   if (raw.length === 0 || ai.length === 0) {
     return { injected: false, via: 'preset', reason: 'empty-input' };
   }
-  const deliver = options.deliver ?? 'preset';
+  // 默认 return：生产路径永不落回独立槽位，旧槽位只能显式 deliver='preset' 才写。
+  const deliver = options.deliver ?? 'return';
   const fallback = (): SummaryInjectResult => {
     if (deliver === 'return') {
       const text = buildSummaryText({ rawInput: raw, aiText: ai });

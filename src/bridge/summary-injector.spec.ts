@@ -89,7 +89,7 @@ describe('formatSummaryStatus - summary status line (fix 2)', () => {
   });
 });
 describe('runSummarySession - one-shot compress with R2 fallback', () => {
-  it('empty model skips LLM, concat injects, generateRaw untouched', async () => {
+  it('empty model skips LLM, concat returns to chain, generateRaw untouched', async () => {
     const m = await import('./summary-injector');
     const generateRaw = vi.fn(async () => 'SHOULD NOT BE CALLED');
     const seen: unknown[] = [];
@@ -97,9 +97,12 @@ describe('runSummarySession - one-shot compress with R2 fallback', () => {
     const r = await m.runSummarySession({ injectPrompts, generateRaw }, { rawInput: 'hello', aiText: 'hi' }, { model: '' });
     expect(r.injected).toBe(true);
     expect(generateRaw).not.toHaveBeenCalled();
-    expect(JSON.stringify(seen)).toContain('hello');
+    // 默认 deliver='return'：不写独立槽位，交回组装链。
+    expect(injectPrompts).not.toHaveBeenCalled();
+    expect(r.via).toBe('chain');
+    expect(r.text ?? '').toContain('hello');
   });
-  it('model set + LLM ok injects digest', async () => {
+  it('model set + LLM ok returns digest to chain', async () => {
     const m = await import('./summary-injector');
     const generateRaw = vi.fn(async () => 'digest-ajistack');
     const seen: unknown[] = [];
@@ -107,16 +110,18 @@ describe('runSummarySession - one-shot compress with R2 fallback', () => {
     const r = await m.runSummarySession({ injectPrompts, generateRaw }, { rawInput: 'hello', aiText: 'hi' }, { model: 'light' });
     expect(r.injected).toBe(true);
     expect(generateRaw).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(seen)).toContain('ajistack');
+    expect(injectPrompts).not.toHaveBeenCalled();
+    expect(r.text ?? '').toContain('ajistack');
   });
-  it('LLM throws falls back to concat, never rejects', async () => {
+  it('LLM throws falls back to concat on chain, never rejects', async () => {
     const m = await import('./summary-injector');
     const generateRaw = vi.fn(async () => { throw new Error('down'); });
     const seen: unknown[] = [];
     const injectPrompts = vi.fn((p: unknown) => { seen.push(p); return {}; });
     const r = await m.runSummarySession({ injectPrompts, generateRaw }, { rawInput: 'hello', aiText: 'hi' }, { model: 'light' });
     expect(r.injected).toBe(true);
-    expect(JSON.stringify(seen)).toContain('hello');
+    expect(injectPrompts).not.toHaveBeenCalled();
+    expect(r.text ?? '').toContain('hello');
   });
 });
 
@@ -213,5 +218,14 @@ describe('readAssistantText + resolveForRound + diag (m2 rework-5)', () => {
     expect(r.injected).toBe(true);
     expect(r.text ?? '').toContain('我想撬门');
     expect(called).toBe(0);
+  });
+  it('deliver=preset 显式传才写独立槽位（仅兼容/测试）', async () => {
+    const m = await import('./summary-injector');
+    let called = 0;
+    const host = { injectPrompts: () => { called++; return {}; } };
+    const r = await m.runSummarySession(host, { rawInput: '我想撬门', aiText: '门开了' }, { deliver: 'preset', model: '' });
+    expect(r.injected).toBe(true);
+    expect(r.via).toBe('preset');
+    expect(called).toBe(1);
   });
 });

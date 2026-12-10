@@ -726,9 +726,11 @@ export function startStorytellerBridge(
                       if (write) wr = await store.saveStructured(write);
                     }
                   } catch { /* 提取失败不阻塞 */ }
+                  // 库内总数从 store 真读回（含回滚删除后的），不用推导常量。
+                  const total = await store.countStructured();
                   line = wr
-                    ? `双写：第${roundNo}回合 表格 ${wr.tableCount} 行 · Wiki ${wr.wikiCount + 1} 条（回合日志+结构化${wr.supersededRound !== undefined ? `，覆盖第${wr.supersededRound}回合` : ''}）`
-                    : `双写：第${roundNo}回合 仅回合日志（结构化 0 行）`;
+                    ? `双写：第${roundNo}回合 本轮写入 表格 ${wr.tableCount} 行 · Wiki ${wr.wikiCount + 1} 条（库内共 ${total.rows}行/${total.wikis}条${wr.supersededRound !== undefined ? `，覆盖第${wr.supersededRound}回合` : ''}）`
+                    : `双写：第${roundNo}回合 仅回合日志（本轮写入 结构化 0 行，库内共 ${total.rows}行/${total.wikis}条）`;
                 }
               } catch { /* ignore */ }
               if (anchorId !== null) {

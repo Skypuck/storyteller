@@ -45,19 +45,37 @@ interface VecsRow {
   at: number;
 }
 
-class StorytellerMemoryDb extends Dexie {
+/** 旧库（v1）记录没有 round 字段时统一记为 0：回滚只针对 round>=1，旧记录永不被误删。 */
+export const LEGACY_ROUND = 0;
+
+export class StorytellerMemoryDb extends Dexie {
   rounds!: Table<RoundsRow, number>;
   wikis!: Table<WiksRow, string>;
   rows!: Table<RowsRow, string>;
   vecs!: Table<VecsRow, string>;
-  constructor() {
-    super('storyteller-memory');
+  constructor(name = 'storyteller-memory') {
+    super(name);
+    // v1：初始发布结构，已发布版本的 schema 不可原地修改。
     this.version(1).stores({
       rounds: '++id, round',
-      wikis: 'heading, round',
-      rows: 'id, round',
-      vecs: 'key',
+      wikis: 'heading',
+      rows: 'id',
     });
+    // v2：Wiki/行补 round 索引、新增向量缓存表；旧记录补 round=LEGACY_ROUND（不参与回滚）。
+    this.version(2)
+      .stores({
+        rounds: '++id, round',
+        wikis: 'heading, round',
+        rows: 'id, round',
+        vecs: 'key',
+      })
+      .upgrade(async (tx) => {
+        for (const name of ['wikis', 'rows'] as const) {
+          await tx.table(name).toCollection().modify((rec: { round?: number }) => {
+            if (typeof rec.round !== 'number') rec.round = LEGACY_ROUND;
+          });
+        }
+      });
   }
 }
 
@@ -91,12 +109,15 @@ export interface MemoryStore {
   getRecentRounds(n: number): Promise<RoundLog[]>;
   saveStructured(write: RoundWrite): Promise<WriteResult | null>;
   loadStructuredCandidates(): Promise<RecallCandidate[]>;
+  /** 库内真实条数（回滚删除后随之变小；面板双写行用，禁止拼常量）。 */
+  countStructured(): Promise<{ rows: number; wikis: number }>;
   /** 向量缓存（清洗前先读，命中即免网络；与 Dexie vecs 表对齐）。 */
   getVectorCache(key: string): Promise<number[] | null>;
   putVectorCache(key: string, vec: number[]): Promise<void>;
 }
 
-export function createMemoryStore(): MemoryStore {
+export function createMemoryStore(options: { dbName?: string } = {}): MemoryStore {
+  const dbName = options.dbName ?? 'storyteller-memory';
   // 内存回退（单测 Node / Dexie 异常时）
   const memRounds: RoundLog[] = [];
   const memWikis = new Map<string, WikiEntry>();
@@ -110,7 +131,7 @@ export function createMemoryStore(): MemoryStore {
   const getDb = (): StorytellerMemoryDb | null => {
     if (dbFailed || !hasIndexedDb()) return null;
     try {
-      if (!db) db = new StorytellerMemoryDb();
+      if (!db) db = new StorytellerMemoryDb(dbName);
       return db;
     } catch {
       dbFailed = true;
@@ -275,6 +296,19 @@ export function createMemoryStore(): MemoryStore {
       } catch {
         return [];
       }
+    },
+
+    async countStructured(): Promise<{ rows: number; wikis: number }> {
+      try {
+        const d = getDb();
+        if (d) {
+          const [rows, wikis] = await Promise.all([d.rows.count(), d.wikis.count()]);
+          return { rows, wikis };
+        }
+      } catch {
+        dbFailed = true;
+      }
+      return { rows: memRows.size, wikis: memWikis.size };
     },
 
     async getVectorCache(key: string): Promise<number[] | null> {

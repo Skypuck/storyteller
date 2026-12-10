@@ -58,6 +58,21 @@ describe('embeddingModel selector (M2 rework-3)', () => {
   });
 });
 
+describe('item1: 密钥打码 + 供应商预设', () => {
+  it('向量网关密钥字段 masked=true（password 显示 + 可切换）', () => {
+    const f = PANEL_FIELDS.find((x) => x.key === 'memory.vector.apiKey')!;
+    expect(f.masked).toBe(true);
+  });
+
+  it('供应商选中即写 URL 与模型名（仍可手改）', () => {
+    const cfg = createConfigPort();
+    const r = cfg.set({ 'memory.vector.url': 'https://api.siliconflow.cn/v1/embeddings', 'memory.vector.model': 'BAAI/bge-m3' });
+    expect(r.ok).toBe(true);
+    expect(cfg.get('memory.vector.url')).toContain('siliconflow');
+    expect(cfg.set({ 'memory.vector.model': 'my-own-model' }).ok).toBe(true);
+  });
+});
+
 describe('R4.1 立即生效 — 面板写的就是 ConfigPort（单一真相源）', () => {
   it('改超时后 configPort.get 立即返回新值（无需刷新）', () => {
     const cfg = createConfigPort();

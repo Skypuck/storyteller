@@ -1,6 +1,7 @@
 import { ensureContainer } from './containers';
 import { enableDrag } from './drag';
 import type { ConfigPort, StorytellerConfig } from '../config/settings';
+import { providerPreset, VECTOR_PROVIDERS } from '../plugins/memory-system/vector-presets';
 
 /**
  * ============================================================================
@@ -35,6 +36,8 @@ export interface PanelField {
   max?: number;
   /** 显示单位换算（如秒 ↔ 毫秒）。 */
   scale?: number;
+  /** 打码显示（密钥类：password 输入 + 眼睛切换）。 */
+  masked?: boolean;
   hint: string;
 }
 
@@ -89,7 +92,7 @@ export const PANEL_FIELDS: readonly PanelField[] = [
   },
   { key: 'memory.vector.enabled', label: '启用向量召回', kind: 'toggle', hint: '打开后召回走向量重排；失败自动回退，不会卡住' },
   { key: 'memory.vector.url', label: '向量网关地址', kind: 'text', hint: 'OpenAI 兼容 embedding 网关 URL，留空=不用向量' },
-  { key: 'memory.vector.apiKey', label: '向量网关密钥', kind: 'text', hint: '留空则不带鉴权头，只发给上面的网关地址' },
+  { key: 'memory.vector.apiKey', label: '向量网关密钥', kind: 'text', masked: true, hint: '留空则不带鉴权头，只发给上面的网关地址' },
   { key: 'memory.vector.model', label: '向量模型名', kind: 'text', hint: '网关侧 embedding 模型名，留空=不用向量' },
   {
     key: 'context.keepRounds',
@@ -183,6 +186,16 @@ export function renderSettingsWindow(
   }
   container.style.display = '';
 
+  const providerOptions = VECTOR_PROVIDERS.map(
+    (p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`,
+  ).join('');
+  const providerBlock = `
+    <div style="padding:6px 0;border-bottom:1px solid #2c3242">
+      <div>向量供应商</div>
+      <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">选中即填网关地址与模型名默认值，仍可手改</div>
+      <select data-st-vector-provider style="width:100%;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px">${providerOptions}</select>
+    </div>`;
+
   const rows = PANEL_FIELDS.map((f) => {
     const raw = config.get(f.key);
     const testId = `data-st-cfg="${String(f.key)}"`;
@@ -212,6 +225,18 @@ export function renderSettingsWindow(
     }
     if (f.kind === 'text') {
       const val = typeof raw === 'string' ? raw : '';
+      if (f.masked) {
+        return `
+        <div style="padding:6px 0;border-bottom:1px solid #2c3242">
+          <div>${escapeHtml(f.label)}</div>
+          <div style="color:#8a93a8;font-size:11px;margin:2px 0 4px">${escapeHtml(f.hint)}</div>
+          <div style="display:flex;gap:6px">
+            <input type="password" ${testId} value="${escapeHtml(val)}" placeholder="留空 = 不带鉴权"
+                   style="flex:1;background:#141821;color:#e6e6e6;border:1px solid #3a4152;border-radius:4px;padding:4px" />
+            <button data-st-reveal="${String(f.key)}" title="显示/隐藏" style="background:#141821;color:#8a93a8;border:1px solid #3a4152;border-radius:4px;padding:0 8px;cursor:pointer">显示</button>
+          </div>
+        </div>`;
+      }
       return `
         <div style="padding:6px 0;border-bottom:1px solid #2c3242">
           <div>${escapeHtml(f.label)}</div>
@@ -260,6 +285,7 @@ export function renderSettingsWindow(
         <div style="color:#8a93a8;font-size:11px;margin-bottom:6px">改完立即生效，无需刷新。设置会保存在浏览器里。</div>
         ${rows}
         ${difficultyBlock}
+        ${providerBlock}
         <div style="color:#5f6779;font-size:11px;margin-top:8px;padding-top:6px;border-top:1px solid #2c3242">
           其余参数已集中在配置层，后续版本陆续开放。
         </div>
@@ -367,6 +393,34 @@ export function renderSettingsWindow(
       const r = config.set({ ...resetDefaults() });
       setStatus(r.ok ? '已恢复全部默认值' : `恢复失败：${r.errors.join('；')}`);
       renderSettingsWindow({ ...state, statusLine: r.ok ? '已恢复全部默认值' : null }, config, onClose, containerId);
+    });
+  }
+
+  // 密钥打码切换
+  container.querySelectorAll<HTMLElement>('[data-st-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-st-reveal');
+      const input = container.querySelector<HTMLInputElement>(`[data-st-cfg="${key}"]`);
+      if (!input) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.textContent = showing ? '显示' : '隐藏';
+    });
+  });
+
+  // 供应商预设：选中即填 URL + 模型名（仍可手改）
+  const providerSel = container.querySelector<HTMLSelectElement>('[data-st-vector-provider]');
+  if (providerSel) {
+    providerSel.addEventListener('change', () => {
+      const preset = providerPreset(providerSel.value);
+      if (!preset) return;
+      const r = config.set({ 'memory.vector.url': preset.url, 'memory.vector.model': preset.model });
+      renderSettingsWindow(
+        { ...state, statusLine: r.ok ? `已填入：${preset.label} 默认地址与模型名` : `未能修改：${r.errors.join('；')}` },
+        config,
+        onClose,
+        containerId,
+      );
     });
   }
 

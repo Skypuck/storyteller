@@ -13,7 +13,9 @@ import {
   type MemoryTableRow,
   type RoundWrite,
   type WikiEntry,
+  type WriteResult,
 } from '../plugins/memory-system/types';
+import { summarizeWrite } from '../plugins/memory-system/store';
 import type { RecallCandidate } from '../plugins/memory-system/retriever';
 
 export interface RoundLog {
@@ -30,10 +32,12 @@ interface RoundsRow extends RoundLog {
 interface WiksRow {
   heading: string;
   entry: WikiEntry;
+  round: number;
 }
 interface RowsRow {
   id: string;
   row: MemoryTableRow;
+  round: number;
 }
 interface VecsRow {
   key: string;
@@ -50,8 +54,8 @@ class StorytellerMemoryDb extends Dexie {
     super('storyteller-memory');
     this.version(1).stores({
       rounds: '++id, round',
-      wikis: 'heading',
-      rows: 'id',
+      wikis: 'heading, round',
+      rows: 'id, round',
       vecs: 'key',
     });
   }
@@ -85,7 +89,7 @@ export function rowToCandidateText(row: MemoryTableRow): string {
 export interface MemoryStore {
   logRound(userText: string, aiText: string, summaryText: string): Promise<number | null>;
   getRecentRounds(n: number): Promise<RoundLog[]>;
-  saveStructured(write: RoundWrite): Promise<boolean>;
+  saveStructured(write: RoundWrite): Promise<WriteResult | null>;
   loadStructuredCandidates(): Promise<RecallCandidate[]>;
   /** 向量缓存（清洗前先读，命中即免网络；与 Dexie vecs 表对齐）。 */
   getVectorCache(key: string): Promise<number[] | null>;
@@ -97,6 +101,8 @@ export function createMemoryStore(): MemoryStore {
   const memRounds: RoundLog[] = [];
   const memWikis = new Map<string, WikiEntry>();
   const memRows = new Map<string, MemoryTableRow>();
+  const memRowRound = new Map<string, number>();
+  const memWikiRound = new Map<string, number>();
   const memVecs = new Map<string, number[]>();
   let memRoundSeq = 0;
   let db: StorytellerMemoryDb | null = null;
@@ -145,7 +151,7 @@ export function createMemoryStore(): MemoryStore {
         if (d) {
           await d.transaction('rw', d.rounds, d.wikis, async () => {
             await d.rounds.add({ round, userText, aiText, summaryText, at });
-            await d.wikis.put({ heading: wiki.heading, entry: wiki });
+            await d.wikis.put({ heading: wiki.heading, entry: wiki, round });
           });
         } else {
           memRounds.push({ round, userText, aiText, summaryText, at });
@@ -175,31 +181,53 @@ export function createMemoryStore(): MemoryStore {
       return memRounds.slice(-count);
     },
 
-    async saveStructured(write: RoundWrite): Promise<boolean> {
+    async saveStructured(write: RoundWrite): Promise<WriteResult | null> {
       try {
         const parsed = RoundWriteSchema.parse(write);
         const d = getDb();
         if (d) {
           await d.transaction('rw', d.rows, d.wikis, async () => {
+            // 真回滚：先删掉被替代那轮写入、且之后未被覆盖的条目。
+            if (parsed.supersededRound !== undefined) {
+              await d.rows.where('round').equals(parsed.supersededRound).delete();
+              await d.wikis.where('round').equals(parsed.supersededRound).delete();
+            }
             for (const row of parsed.rows) {
               const id = (row as { id: string }).id;
-              await d.rows.put({ id, row });
+              await d.rows.put({ id, row, round: parsed.round });
             }
             for (const w of parsed.wikis) {
-              await d.wikis.put({ heading: w.heading, entry: w });
+              await d.wikis.put({ heading: w.heading, entry: w, round: parsed.round });
             }
           });
         } else {
+          if (parsed.supersededRound !== undefined) {
+            for (const [id, r] of memRowRound) {
+              if (r === parsed.supersededRound) {
+                memRowRound.delete(id);
+                memRows.delete(id);
+              }
+            }
+            for (const [h, r] of memWikiRound) {
+              if (r === parsed.supersededRound) {
+                memWikiRound.delete(h);
+                memWikis.delete(h);
+              }
+            }
+          }
           for (const row of parsed.rows) {
-            memRows.set((row as { id: string }).id, row);
+            const id = (row as { id: string }).id;
+            memRows.set(id, row);
+            memRowRound.set(id, parsed.round);
           }
           for (const w of parsed.wikis) {
             memWikis.set(w.heading, w);
+            memWikiRound.set(w.heading, parsed.round);
           }
         }
-        return true;
+        return summarizeWrite(parsed);
       } catch {
-        return false;
+        return null;
       }
     },
 

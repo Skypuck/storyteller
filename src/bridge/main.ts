@@ -28,6 +28,8 @@ import { writeBack as writeBackPort, type SendingMessageLike } from './write-bac
 import { mergeProbeValues } from './probe-merge';
 import { buildRecallContext } from './recall-service';
 import { getMemoryStore } from './memory-store';
+import { DUAL_WRITE_SYSTEM_PROMPT, buildDualWriteUserPrompt } from '../prompts/dual-write';
+import { parseDualWrite } from '../plugins/memory-system/store';
 import { formatSummaryStatus, isAssistantRole, resolveSummaryInputsForRound, runSummarySession, SUMMARY_TIMEOUT_MS, summaryRoundKey } from './summary-injector';
 
 /**
@@ -676,26 +678,70 @@ export function startStorytellerBridge(
             refreshOverlay();
           } catch { /* ignore */ }
           if (result.text) {
+            const summaryText = result.text;
             // 同链上下文（下一轮组装时注入；上限 6 条防膨胀）
-            summaryContext.push(result.text.slice(0, 200));
+            summaryContext.push(summaryText.slice(0, 200));
             if (summaryContext.length > 6) summaryContext.shift();
-            // 双写：回合日志 + Wiki（Dexie；失败回退内存，不阻塞主链）
-            let dualWrite = '未落盘';
-            try {
-              const roundNo = await getMemoryStore().logRound(r0.inputs.rawInput, r0.inputs.aiText, result.text);
-              if (roundNo !== null) dualWrite = `第${roundNo}回合：表格 0 行 · Wiki 1 条（回合_${roundNo}）`;
-            } catch { /* ignore */ }
-            // 楼层面板补本轮总结与双写变化（可确认 UI）
+            // 先给面板上总结（双写行异步后补）
             if (anchorId !== null) {
               const prev = floorEntries.get(anchorId);
               if (prev) {
-                const upd: FloorEntryData = { ...prev, summary: result.text, dualWrite };
+                const upd: FloorEntryData = { ...prev, summary: summaryText };
                 floorEntries.set(anchorId, upd);
                 try {
                   mountFloorEntry(th, upd);
                 } catch { /* ignore */ }
               }
             }
+            // 双写（非阻塞）：回合日志 → 结构化提取（dual-write 提示词真消费）
+            // → saveStructured（按 supersededRound 真回滚）→ 面板显示库里的真实条数。
+            void (async () => {
+              let line = '双写：未落盘';
+              try {
+                const store = getMemoryStore();
+                const roundNo = await store.logRound(r0.inputs.rawInput, r0.inputs.aiText, summaryText);
+                if (roundNo !== null) {
+                  let wr: Awaited<ReturnType<typeof store.saveStructured>> = null;
+                  try {
+                    const gen = th.generateRaw;
+                    if (typeof gen === 'function') {
+                      const prompt = buildDualWriteUserPrompt(roundNo, r0.inputs.rawInput, r0.inputs.aiText, summaryText);
+                      const model = String(readConfig('summary.model') ?? '').trim();
+                      const out = await gen({
+                        user_input: prompt,
+                        should_silence: true,
+                        should_stream: false,
+                        max_chat_history: 0,
+                        ordered_prompts: [
+                          { role: 'system', content: DUAL_WRITE_SYSTEM_PROMPT },
+                          { role: 'user', content: prompt },
+                        ],
+                        ...(model.length > 0 ? { custom_api: { model } } : {}),
+                      });
+                      const write = parseDualWrite(
+                        typeof out === 'string' ? out : String(out ?? ''),
+                        roundNo,
+                        roundNo > 1 ? roundNo - 1 : undefined,
+                      );
+                      if (write) wr = await store.saveStructured(write);
+                    }
+                  } catch { /* 提取失败不阻塞 */ }
+                  line = wr
+                    ? `双写：第${roundNo}回合 表格 ${wr.tableCount} 行 · Wiki ${wr.wikiCount + 1} 条（回合日志+结构化${wr.supersededRound !== undefined ? `，覆盖第${wr.supersededRound}回合` : ''}）`
+                    : `双写：第${roundNo}回合 仅回合日志（结构化 0 行）`;
+                }
+              } catch { /* ignore */ }
+              if (anchorId !== null) {
+                const prev = floorEntries.get(anchorId);
+                if (prev) {
+                  const upd: FloorEntryData = { ...prev, dualWrite: line };
+                  floorEntries.set(anchorId, upd);
+                  try {
+                    mountFloorEntry(th, upd);
+                  } catch { /* ignore */ }
+                }
+              }
+            })();
           }
           try {
             if (hasId && result.injected) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assembleRoundWrite, mergeRows, mergeWikis, summarizeWrite } from './store';
+import { assembleRoundWrite, mergeRows, mergeWikis, parseDualWrite, summarizeWrite } from './store';
 import type { MemoryTableRow } from './types';
 import type { WikiEntry } from './types';
 
@@ -44,5 +44,22 @@ describe('store 双写组装', () => {
     expect(merged.length).toBe(2);
     const wm = mergeWikis([wiki('h1')], [wiki('h1'), wiki('h2')]);
     expect(wm.length).toBe(2);
+  });
+  it('parseDualWrite 消费 LLM JSON（tracker + wiki）', () => {
+    const raw = '```json\n' + JSON.stringify({
+      tracker: { questName: '护送商队', roundSummary: '击退山贼', entities: ['阿砚'] },
+      wiki: { heading: '事件_003', facts: '庙外击退山贼' },
+    }) + '\n```';
+    const w = parseDualWrite(raw, 3, 2);
+    expect(w).not.toBeNull();
+    expect(w?.round).toBe(3);
+    expect(w?.supersededRound).toBe(2);
+    expect(w?.rows.length).toBe(1);
+    expect(w?.wikis[0]?.facts).toContain('山贼');
+  });
+  it('parseDualWrite 空/垃圾返回 null', () => {
+    expect(parseDualWrite('', 1)).toBeNull();
+    expect(parseDualWrite('not json', 1)).toBeNull();
+    expect(parseDualWrite('{}', 1)).toBeNull();
   });
 });

@@ -43,14 +43,25 @@ describe('memory-store 双写（内存回退）', () => {
   it('saveStructured + loadStructuredCandidates 可召回（含 Wiki）', async () => {
     const s = createMemoryStore();
     const w = assembleRoundWrite(1, [row('w1')], [wiki('事件_001')]);
-    expect(await s.saveStructured(w)).toBe(true);
+    expect(await s.saveStructured(w)).not.toBeNull();
     const cands = await s.loadStructuredCandidates();
     expect(cands.some((c) => c.rowId === 'w1')).toBe(true);
     expect(cands.some((c) => c.wikiRef === '事件_001')).toBe(true);
   });
   it('非法载荷 saveStructured 返回 false（不抛）', async () => {
     const s = createMemoryStore();
-    expect(await s.saveStructured({ round: 0, rows: [], wikis: [] } as never)).toBe(false);
+    expect(await s.saveStructured({ round: 0, rows: [], wikis: [] } as never)).toBeNull();
+  });
+  it('supersededRound 真回滚：被替代轮条目删除，未覆盖的保留', async () => {
+    const s = createMemoryStore();
+    await s.saveStructured(assembleRoundWrite(1, [row('keep'), row('gone')], [wiki('h1')]));
+    await s.saveStructured(assembleRoundWrite(2, [row('keep')], [wiki('h2')], 1));
+    const cands = await s.loadStructuredCandidates();
+    const ids = cands.map((c) => c.rowId);
+    expect(ids).toContain('keep');
+    expect(ids).toContain('h2');
+    expect(ids).not.toContain('gone');
+    expect(ids).not.toContain('h1');
   });
   it('rowToCandidateText 按表取关键字段', () => {
     expect(rowToCandidateText(row('w1'))).toContain('破庙');

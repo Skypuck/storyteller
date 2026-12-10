@@ -75,7 +75,7 @@ export const PANEL_FIELDS: readonly PanelField[] = [
     key: 'summary.model',
     label: '总结模型',
     kind: 'text',
-    hint: '留空拼接原文直接注入',
+    hint: '留空 = 用主模型压缩；也可填轻量模型名（更快）。总结并入同一组装链，不占独立槽位',
   },
   {
     key: 'memory.recall.embeddingModel',
@@ -414,7 +414,11 @@ export function renderSettingsWindow(
     providerSel.addEventListener('change', () => {
       const preset = providerPreset(providerSel.value);
       if (!preset) return;
-      const r = config.set({ 'memory.vector.url': preset.url, 'memory.vector.model': preset.model });
+      // 自定义：保留用户已填的 URL/模型（不清空）；其余供应商填默认值，仍可手改。
+      const isCustom = preset.id === 'custom' && preset.url === '' && preset.model === '';
+      const r = isCustom
+        ? { ok: true as const, errors: [] as string[] }
+        : config.set({ 'memory.vector.url': preset.url, 'memory.vector.model': preset.model });
       renderSettingsWindow(
         { ...state, statusLine: r.ok ? `已填入：${preset.label} 默认地址与模型名` : `未能修改：${r.errors.join('；')}` },
         config,

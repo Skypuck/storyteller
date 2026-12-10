@@ -114,6 +114,12 @@ export function startStorytellerBridge(
   let th: TavernHelperLike;
   try {
     th = requireTavernHelper();
+    // 升级兼容：旧版本把总结写进独立槽位，这里清掉，避免旧内容残留。
+    try {
+      th.uninjectPrompts?.(['storyteller-summary']);
+    } catch {
+      /* 旧槽位不存在/API 不支持，忽略 */
+    }
   } catch (err) {
     console.error('[Storyteller]', String(err));
     renderOverlay(

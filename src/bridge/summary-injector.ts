@@ -116,8 +116,8 @@ export interface SummaryBlock extends SummaryInput {
 /** 注入结果。 */
 export interface SummaryInjectResult {
   injected: boolean;
-  /** 固定走预设槽位（与写回的 eventData.chat 原地改写区分）。 */
-  via: 'preset';
+  /** 'preset' = 写独立槽位；'chain' = 交回调用方并入同一组装链（不再占槽位）。 */
+  via: 'preset' | 'chain';
   /** 注入文本预览（诊断用）。 */
   preview?: string;
   /** 未注入原因（诊断用）。 */
@@ -295,7 +295,8 @@ export function formatSummaryStatus(inputs: SummaryInputs, result: SummaryInject
   if (result.injected) {
     const full = result.preview ? result.preview.slice(0, n) : '';
     const prev = full ? ` \u9884\u89c8\u201c${full}${result.preview && result.preview.length > n ? '\u2026' : ''}\u201d` : '';
-    return `\u5df2\u6ce8\u5165\u603b\u7ed3 ${rawLen}+${aiLen}\u5b57${src}${prev}`;
+    const viaLabel = result.via === 'chain' ? '\uff08\u5df2\u4ea4\u56de\u7ec4\u88c5\u94fe\uff09' : '\uff08\u9884\u8bbe\u69fd\u4f4d\uff09';
+    return `\u5df2\u6ce8\u5165\u603b\u7ed3 ${rawLen}+${aiLen}\u5b57${src}${viaLabel}${prev}`;
   }
   const reason = result.reason ?? 'unknown';
   const diag = options && typeof options.diag === 'string' && options.diag.length > 0 ? `\uff08\u53d6\u6570\uff1a${options.diag}\uff09` : '';
@@ -347,7 +348,7 @@ export async function runSummarySession(
   const fallback = (): SummaryInjectResult => {
     if (deliver === 'return') {
       const text = buildSummaryText({ rawInput: raw, aiText: ai });
-      return { injected: true, via: 'preset', text, preview: text.slice(0, 40) };
+      return { injected: true, via: 'chain', text, preview: text.slice(0, 40) };
     }
     return injectSummary(host, { rawInput: raw, aiText: ai }, { slotId: options.slotId });
   };
@@ -376,7 +377,7 @@ export async function runSummarySession(
       ? parsed.data.slice(0, SUMMARY_DIGEST_MAX - 1).trimEnd() + '...'
       : parsed.data;
     if (deliver === 'return') {
-      return { injected: true, via: 'preset', text: digest, preview: digest.slice(0, 40) };
+      return { injected: true, via: 'chain', text: digest, preview: digest.slice(0, 40) };
     }
     return injectSummaryText(host, digest, { slotId: options.slotId });
   } catch {

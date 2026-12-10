@@ -146,3 +146,7 @@
 - **3 同链组装**：总结不再写独立 `injectPrompts` 槽位；`runSummarySession({deliver:'return'})` 交回文本，经 `summaryContext` 进入 `refinePrompt`/`composeCleansedUserInput` 同一组装链。拦截器 `MESSAGE_RECEIVED` 仅观测。
 - **4 楼层面板可确认 UI**：清洗面板展示本轮召回（条数+来源行）、本轮总结内容、双写变化（回合日志+Dexie Wiki）。
 - 边界：hide/is_system 未动；main 未动。
+
+### 两套向量入口的分工（防混淆）
+- `memory.recall.embeddingModel` / `customEmbeddingModel`：**旧的三态选择器**（'', host-default, custom），当前只做兼容与占位，命中任一值仍走确定性排序；不要把它当成真实向量来源。
+- `memory.vector.enabled/url/apiKey/model`：**真实向量网关入口**（OpenAI 兼容 POST，Bearer 可空，超时独立且短），召回时先读缓存、失败即回退确定性。新接入只用这套。

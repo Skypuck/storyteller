@@ -119,3 +119,10 @@
 - f03cf59：总结并入同一组装链（去独立槽位）+ 先召回再定 DC + 楼层面板显示召回/总结/双写。
 - 质量门：check 24 文件 / 272 用例绿；build 双产物 ok（含 dexie，index.js 235829B）。
 - main 保持 0d86568；hide/is_system、五步链、时序乙未动。
+
+## Reviewer 审计批次（2026-12-10）
+- A 2a0685f：via 文案、供应商保留、提示、旧槽位清理、双向量入口文档。
+- B eae0b99：5s 召回 embedding 超时 + 向量缓存 + vecs 表。
+- C 3be4b43：真双写 + supersededRound 回滚 + 提示词消费 + 面板真实条数。
+- 质量门：check 24 文件 / 278 用例绿；build 双产物 ok（index.js 242250B）。
+- main 保持 0d86568；hide/is_system、五步链、时序乙未动。

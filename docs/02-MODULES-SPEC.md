@@ -150,3 +150,9 @@
 ### 两套向量入口的分工（防混淆）
 - `memory.recall.embeddingModel` / `customEmbeddingModel`：**旧的三态选择器**（'', host-default, custom），当前只做兼容与占位，命中任一值仍走确定性排序；不要把它当成真实向量来源。
 - `memory.vector.enabled/url/apiKey/model`：**真实向量网关入口**（OpenAI 兼容 POST，Bearer 可空，超时独立且短），召回时先读缓存、失败即回退确定性。新接入只用这套。
+
+### Reviewer 审计批次 A/B/C（2026-12-10）
+- **A（2a0685f）**：`via` 区分 `preset`/`chain`（状态行写「已交回组装链」）；自定义供应商不清空已填 URL/模型；`summary.model` 提示更新；启动 `uninjectPrompts(['storyteller-summary'])` 清旧槽位。
+- **B（eae0b99）**：召回 embedding 独立短超时 `RECALL_EMBED_TIMEOUT_MS=5000`；清洗前先读向量缓存、命中免网络、成功后回填；Dexie `vecs` 表与 schema 对齐。
+- **C（3be4b43）**：回合结束真双写（非阻塞）：回合日志 → dual-write 提取会话 → `parseDualWrite` → `saveStructured`；`supersededRound` 真回滚（删除被替代轮且未被覆盖的条目）；楼层面板双写行显示库中真实条数。
+- 边界：hide/is_system、main、五步链、时序乙未动。

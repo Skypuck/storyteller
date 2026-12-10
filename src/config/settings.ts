@@ -84,6 +84,12 @@ export const StorytellerConfigSchema = z.object({
   'memory.recall.embeddingModel': z.enum(['', 'host-default', 'custom']).catch(''),
   'memory.recall.customEmbeddingModel': z.string(),
 
+  /* ---- M2 三合一：向量网关（OpenAI 兼容 POST，Bearer 可空；全空 = 关闭向量） ---- */
+  'memory.vector.enabled': z.boolean(),
+  'memory.vector.url': z.string().max(500),
+  'memory.vector.apiKey': z.string().max(500),
+  'memory.vector.model': z.string().max(120),
+
   /* ---- M2-T2 rework: round-end summary session (model optional) ---- */
   'summary.enabled': z.boolean(),
   'summary.model': z.string(),
@@ -144,6 +150,11 @@ export const DEFAULT_CONFIG: StorytellerConfig = Object.freeze({
   'memory.recall.maxChars': 800,
   'memory.recall.embeddingModel': '',
   'memory.recall.customEmbeddingModel': '',
+
+  'memory.vector.enabled': false,
+  'memory.vector.url': '',
+  'memory.vector.apiKey': '',
+  'memory.vector.model': '',
 
   'summary.enabled': true,
   'summary.model': '',
@@ -215,6 +226,10 @@ export const CONFIG_META: readonly ConfigItemMeta[] = [
   { key: 'memory.recall.maxChars', label: '召回字数预算', type: 'number', default: 800, min: 100, max: 2000, desc: 'recall char budget' },
   { key: 'memory.recall.embeddingModel', label: '向量模型名', type: 'enum', default: '', options: ['', 'host-default', 'custom'], desc: 'empty=deterministic keyword recall (default); host-default=follow official vector source (TEMP fallback to deterministic); custom=passthrough customEmbeddingModel' },
   { key: 'memory.recall.customEmbeddingModel', label: '自定义向量名', type: 'string', default: '', desc: 'only used when embeddingModel=custom; ignored otherwise' },
+  { key: 'memory.vector.enabled', label: '启用向量召回', type: 'boolean', default: false, desc: '打开后召回先走向量重排；失败自动回退确定性（不断线）' },
+  { key: 'memory.vector.url', label: '向量网关地址', type: 'string', default: '', desc: 'OpenAI 兼容 embedding 网关 URL；留空 = 不用向量' },
+  { key: 'memory.vector.apiKey', label: '向量网关密钥', type: 'string', default: '', desc: '留空则不带 Authorization 头；只发给上面填的网关地址' },
+  { key: 'memory.vector.model', label: '向量模型名', type: 'string', default: '', desc: '网关侧 embedding 模型名；留空 = 不用向量' },
   { key: 'summary.enabled', label: '启用回合总结', type: 'boolean', default: true, desc: 'round-end summary switch' },
   { key: 'summary.model', label: '总结模型', type: 'string', default: '', desc: 'empty=concat inject; non-empty=one-shot compress session' },
 

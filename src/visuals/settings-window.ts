@@ -87,6 +87,10 @@ export const PANEL_FIELDS: readonly PanelField[] = [
     kind: 'text',
     hint: '仅custom选中时有效，其他选项忽略此名',
   },
+  { key: 'memory.vector.enabled', label: '启用向量召回', kind: 'toggle', hint: '打开后召回走向量重排；失败自动回退，不会卡住' },
+  { key: 'memory.vector.url', label: '向量网关地址', kind: 'text', hint: 'OpenAI 兼容 embedding 网关 URL，留空=不用向量' },
+  { key: 'memory.vector.apiKey', label: '向量网关密钥', kind: 'text', hint: '留空则不带鉴权头，只发给上面的网关地址' },
+  { key: 'memory.vector.model', label: '向量模型名', kind: 'text', hint: '网关侧 embedding 模型名，留空=不用向量' },
   {
     key: 'context.keepRounds',
     label: '保留轮数',

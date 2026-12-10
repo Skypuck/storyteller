@@ -55,8 +55,8 @@ describe('CONFIG_META — describe() 可枚举全 18+ 项', () => {
   it('面板可见项 = 总数 − hidden 项（口径可重算，避免数字对不上）', () => {
     const total = CONFIG_META.length;
     const hidden = CONFIG_META.filter((m) => m.hidden === true).length;
-    expect(total).toBe(33);
-    expect(total - hidden).toBe(28); // 面板可见 20 项
+    expect(total).toBe(37);
+    expect(total - hidden).toBe(32); // 面板可见：总数 37 − 内部隐藏 5
   });
 
   it('embeddingModel is enum with 3 selector options (default empty = deterministic)', () => {
@@ -251,5 +251,23 @@ describe('targetDCFor / difficultyLabelOf / levelKey — DC 单一来源', () =>
     expect(difficultyLabelOf(0)).toBe('休闲');
     expect(difficultyLabelOf(1)).toBe('标准');
     expect(difficultyLabelOf(2)).toBe('铁人');
+  });
+});
+
+describe('memory.vector 网关配置（三合一）', () => {
+  it('默认关闭向量（全空），通过校验', () => {
+    expect(DEFAULT_CONFIG['memory.vector.enabled']).toBe(false);
+    expect(DEFAULT_CONFIG['memory.vector.url']).toBe('');
+    expect(DEFAULT_CONFIG['memory.vector.apiKey']).toBe('');
+    expect(DEFAULT_CONFIG['memory.vector.model']).toBe('');
+    expect(() => StorytellerConfigSchema.parse(DEFAULT_CONFIG)).not.toThrow();
+  });
+
+  it('META 四项齐且中文标签', () => {
+    for (const k of ['memory.vector.enabled', 'memory.vector.url', 'memory.vector.apiKey', 'memory.vector.model'] as const) {
+      const m = CONFIG_META.find((x) => x.key === k);
+      expect(m).toBeDefined();
+      expect(m?.hidden).not.toBe(true);
+    }
   });
 });

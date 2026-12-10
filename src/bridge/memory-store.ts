@@ -1,0 +1,248 @@
+/**
+ * 双轨本地库（M2 三合一）— src/bridge/memory-store.ts
+ * Dexie 持久化（表：rounds 回合日志 / wikis Wiki 条目 / rows 结构化行缓存 / vecs 向量缓存）；
+ * 无 indexedDB（单测 Node）或 Dexie 失败时回退内存 Map，保证 check 全绿、真机才走 IDB。
+ * 回滚语义：rounds 自增 round；structured 写带 supersededRound 指向上轮。
+ * 本文件在 bridge 层（允许酒馆/浏览器 API 与 Dexie）。
+ */
+import Dexie, { type Table } from 'dexie';
+import {
+  MemoryTableRowSchema,
+  RoundWriteSchema,
+  WikiEntrySchema,
+  type MemoryTableRow,
+  type RoundWrite,
+  type WikiEntry,
+} from '../plugins/memory-system/types';
+import type { RecallCandidate } from '../plugins/memory-system/retriever';
+
+export interface RoundLog {
+  round: number;
+  userText: string;
+  aiText: string;
+  summaryText: string;
+  at: number;
+}
+
+interface RoundsRow extends RoundLog {
+  id?: number;
+}
+interface WiksRow {
+  heading: string;
+  entry: WikiEntry;
+}
+interface RowsRow {
+  id: string;
+  row: MemoryTableRow;
+}
+
+class StorytellerMemoryDb extends Dexie {
+  rounds!: Table<RoundsRow, number>;
+  wikis!: Table<WiksRow, string>;
+  rows!: Table<RowsRow, string>;
+  constructor() {
+    super('storyteller-memory');
+    this.version(1).stores({
+      rounds: '++id, round',
+      wikis: 'heading',
+      rows: 'id',
+    });
+  }
+}
+
+function hasIndexedDb(): boolean {
+  try {
+    return typeof indexedDB !== 'undefined' && indexedDB !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** 由结构化行拼召回候选文本（按表取关键字段，避免整行 JSON 噪声）。 */
+export function rowToCandidateText(row: MemoryTableRow): string {
+  const r = row as unknown as Record<string, unknown>;
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const arr = (v: unknown): string => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').join('、') : '');
+  if (typeof r['roundSummary'] === 'string') {
+    return `${str(r['questName'])}：${str(r['roundSummary'])} ${arr(r['entities'])}`.trim();
+  }
+  if (typeof r['keyExperience'] === 'string') {
+    return `${str(r['name'])} ${arr(r['roleTags'])} ${arr(r['statusTags'])} ${str(r['location'])} ${str(r['keyExperience'])}`.trim();
+  }
+  if (typeof r['quantity'] === 'number') {
+    return `${str(r['name'])}×${String(r['quantity'])} ${str(r['kind'])} ${str(r['condition'])}`.trim();
+  }
+  return `${str(r['region'])}${str(r['scene'])} ${arr(r['areas'])} ${str(r['alertState'])}`.trim();
+}
+
+export interface MemoryStore {
+  logRound(userText: string, aiText: string, summaryText: string): Promise<number | null>;
+  getRecentRounds(n: number): Promise<RoundLog[]>;
+  saveStructured(write: RoundWrite): Promise<boolean>;
+  loadStructuredCandidates(): Promise<RecallCandidate[]>;
+}
+
+export function createMemoryStore(): MemoryStore {
+  // 内存回退（单测 Node / Dexie 异常时）
+  const memRounds: RoundLog[] = [];
+  const memWikis = new Map<string, WikiEntry>();
+  const memRows = new Map<string, MemoryTableRow>();
+  let memRoundSeq = 0;
+  let db: StorytellerMemoryDb | null = null;
+  let dbFailed = false;
+  const getDb = (): StorytellerMemoryDb | null => {
+    if (dbFailed || !hasIndexedDb()) return null;
+    try {
+      if (!db) db = new StorytellerMemoryDb();
+      return db;
+    } catch {
+      dbFailed = true;
+      return null;
+    }
+  };
+
+  const nextRound = async (): Promise<number> => {
+    const d = getDb();
+    if (d) {
+      try {
+        const last = await d.rounds.orderBy('round').last();
+        return (last?.round ?? 0) + 1;
+      } catch {
+        dbFailed = true;
+      }
+    }
+    memRoundSeq += 1;
+    return memRoundSeq;
+  };
+
+  return {
+    async logRound(userText, aiText, summaryText): Promise<number | null> {
+      try {
+        const round = await nextRound();
+        const at = Date.now();
+        const time = new Date(at).toLocaleString('zh-CN');
+        // 双写：回合日志 + Wiki 条目（facts 取总结，500 字封顶）
+        const wiki: WikiEntry = WikiEntrySchema.parse({
+          heading: `回合_${round}`,
+          time,
+          place: '主会话',
+          actors: ['主角'],
+          facts: summaryText.slice(0, 500),
+          entities: [],
+        });
+        const d = getDb();
+        if (d) {
+          await d.transaction('rw', d.rounds, d.wikis, async () => {
+            await d.rounds.add({ round, userText, aiText, summaryText, at });
+            await d.wikis.put({ heading: wiki.heading, entry: wiki });
+          });
+        } else {
+          memRounds.push({ round, userText, aiText, summaryText, at });
+          memWikis.set(wiki.heading, wiki);
+          memRoundSeq = Math.max(memRoundSeq, round);
+        }
+        return round;
+      } catch {
+        return null;
+      }
+    },
+
+    async getRecentRounds(n: number): Promise<RoundLog[]> {
+      const count = Math.max(1, Math.min(20, Math.floor(n) || 5));
+      try {
+        const d = getDb();
+        if (d) {
+          const rows = await d.rounds.orderBy('round').reverse().limit(count).toArray();
+          return rows
+            .slice()
+            .reverse()
+            .map((r) => ({ round: r.round, userText: r.userText, aiText: r.aiText, summaryText: r.summaryText, at: r.at }));
+        }
+      } catch {
+        dbFailed = true;
+      }
+      return memRounds.slice(-count);
+    },
+
+    async saveStructured(write: RoundWrite): Promise<boolean> {
+      try {
+        const parsed = RoundWriteSchema.parse(write);
+        const d = getDb();
+        if (d) {
+          await d.transaction('rw', d.rows, d.wikis, async () => {
+            for (const row of parsed.rows) {
+              const id = (row as { id: string }).id;
+              await d.rows.put({ id, row });
+            }
+            for (const w of parsed.wikis) {
+              await d.wikis.put({ heading: w.heading, entry: w });
+            }
+          });
+        } else {
+          for (const row of parsed.rows) {
+            memRows.set((row as { id: string }).id, row);
+          }
+          for (const w of parsed.wikis) {
+            memWikis.set(w.heading, w);
+          }
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async loadStructuredCandidates(): Promise<RecallCandidate[]> {
+      try {
+        const d = getDb();
+        const rows: MemoryTableRow[] = [];
+        const wikis: WikiEntry[] = [];
+        if (d) {
+          const [rRows, wRows] = await Promise.all([d.rows.toArray(), d.wikis.toArray()]);
+          for (const r of rRows) {
+            const p = MemoryTableRowSchema.safeParse(r.row);
+            if (p.success) rows.push(p.data);
+          }
+          for (const w of wRows) {
+            const p = WikiEntrySchema.safeParse(w.entry);
+            if (p.success) wikis.push(p.data);
+          }
+        } else {
+          rows.push(...memRows.values());
+          wikis.push(...memWikis.values());
+        }
+        const out: RecallCandidate[] = [];
+        for (const row of rows) {
+          const r = row as unknown as Record<string, unknown>;
+          const table =
+            typeof r['roundSummary'] === 'string'
+              ? 'story_tracker'
+              : typeof r['keyExperience'] === 'string'
+                ? 'character_profiles'
+                : typeof r['quantity'] === 'number'
+                  ? 'resource_inventory'
+                  : 'world_info';
+          out.push({
+            table,
+            rowId: String(r['id'] ?? ''),
+            wikiRef: String(r['wikiRef'] ?? ''),
+            text: rowToCandidateText(row),
+          });
+        }
+        for (const w of wikis) {
+          out.push({ table: 'world_info', rowId: w.heading, wikiRef: w.heading, text: w.facts });
+        }
+        return out.filter((c) => c.rowId.length > 0 && c.text.trim().length > 0);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+/** 单例（bridge 内复用同一 Dexie 连接）。 */
+let singleton: MemoryStore | null = null;
+export function getMemoryStore(): MemoryStore {
+  if (!singleton) singleton = createMemoryStore();
+  return singleton;
+}

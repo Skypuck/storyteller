@@ -123,6 +123,9 @@
 ## Reviewer 审计批次（2026-12-10）
 - A 2a0685f：via 文案、供应商保留、提示、旧槽位清理、双向量入口文档。
 - B eae0b99：5s 召回 embedding 超时 + 向量缓存 + vecs 表。
-- C 3be4b43：真双写 + supersededRound 回滚 + 提示词消费 + 面板真实条数。
-- 质量门：check 24 文件 / 278 用例绿；build 双产物 ok（index.js 242250B）。
+- C 3be4b43：真双写 + supersededRound 回滚 + 提示词消费。
+- 复审返工 7d17f2a：Dexie 保留 v1 并新增 v2 迁移（round 索引 + vecs 表，旧记录 round=0 不参与回滚，fake-indexeddb 升级单测）；面板双写行双口径，库内总数从 store 真读。
+- 复审返工 d18b161：`runSummarySession` 默认 `deliver='return'`，`'preset'` 仅显式兼容/测试用。
+- 质量门：check 24 文件 / 281 用例绿；build 双产物 ok（index.js 242870B）。
 - main 保持 0d86568；hide/is_system、五步链、时序乙未动。
+- Reviewer 复审剩余：问题 2 等 owner 拍板。

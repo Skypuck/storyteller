@@ -154,5 +154,10 @@
 ### Reviewer 审计批次 A/B/C（2026-12-10）
 - **A（2a0685f）**：`via` 区分 `preset`/`chain`（状态行写「已交回组装链」）；自定义供应商不清空已填 URL/模型；`summary.model` 提示更新；启动 `uninjectPrompts(['storyteller-summary'])` 清旧槽位。
 - **B（eae0b99）**：召回 embedding 独立短超时 `RECALL_EMBED_TIMEOUT_MS=5000`；清洗前先读向量缓存、命中免网络、成功后回填；Dexie `vecs` 表与 schema 对齐。
-- **C（3be4b43）**：回合结束真双写（非阻塞）：回合日志 → dual-write 提取会话 → `parseDualWrite` → `saveStructured`；`supersededRound` 真回滚（删除被替代轮且未被覆盖的条目）；楼层面板双写行显示库中真实条数。
+- **C（3be4b43）**：回合结束真双写（非阻塞）：回合日志 → dual-write 提取会话 → `parseDualWrite` → `saveStructured`；`supersededRound` 真回滚（删除被替代轮且未被覆盖的条目）。
 - 边界：hide/is_system、main、五步链、时序乙未动。
+
+### 复审返工（2026-12-10，d18b161）
+- **面板双写行双口径**：`双写：第N回合 本轮写入 表格X行 · Wiki Y条（库内共 A行/B条）`。本轮写入 = 本次 `saveStructured` 的结果；库内总数 = `MemoryStore.countStructured()` 从 store 真读（Dexie 为 `rows.count()`/`wikis.count()`，回滚删除后随之变小），禁止拼常量。
+- **Dexie 版本迁移（7d17f2a）**：v1 声明保留不改（已发布 schema 不可原地改）；`version(2)` 迁移补 `round` 索引、新增 `vecs` 表，旧记录缺 `round` 的迁移为 `round=0`（`LEGACY_ROUND`），回滚只删 `round>=1`，旧数据永不被误删。升级场景由 `fake-indexeddb` 真库单测覆盖。
+- **总结 deliver 默认收口（d18b161）**：`runSummarySession` 默认 `deliver='return'`（并入同一组装链）；`'preset'` 仅兼容/测试用且必须显式传，生产路径不会落回独立 `injectPrompts` 槽位。

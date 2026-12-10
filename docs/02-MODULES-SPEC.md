@@ -139,3 +139,10 @@
 - **桥接**：`src/bridge/vector-client.ts`（网关 POST `{model,input}`，失败返回 null）；`src/bridge/memory-store.ts`（Dexie 四表 rounds/wikis/rows/vecs，无 IDB 回退内存）；`src/bridge/recall-service.ts`（先双轨召回再向量重排，任何失败回退确定性，不阻塞清洗）。
 - **提示词**：`src/prompts/dual-write.ts`（回合结束提炼结构化增量，严格 JSON）。
 - **边界**：hide/is_system 未动（待 ADR）；五步链与时序乙未动；main 未动。
+
+### 三合一把手实测四项修复（2026-12-10）
+- **1 密钥与供应商**：`memory.vector.apiKey` 面板打码（password + 显示/隐藏）；「向量供应商」下拉（OpenAI/DeepSeek/硅基流动/阿里百炼/火山方舟/智谱/Moonshot/自定义）选中即填 URL 与模型名默认值，仍可手改（`plugins/memory-system/vector-presets.ts`）。
+- **2 both-required**：总结任一侧为空即跳过，禁止 0+N 注入；用户原话三级取数（锚点 id unhidden→all、最新用户楼 unhidden→all）；未注入时保留缓存供 received 补充一次。
+- **3 同链组装**：总结不再写独立 `injectPrompts` 槽位；`runSummarySession({deliver:'return'})` 交回文本，经 `summaryContext` 进入 `refinePrompt`/`composeCleansedUserInput` 同一组装链。拦截器 `MESSAGE_RECEIVED` 仅观测。
+- **4 楼层面板可确认 UI**：清洗面板展示本轮召回（条数+来源行）、本轮总结内容、双写变化（回合日志+Dexie Wiki）。
+- 边界：hide/is_system 未动；main 未动。

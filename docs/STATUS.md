@@ -112,3 +112,10 @@
 - 质量门：`npm run check` 22 文件 / 261 用例绿；`npm run build` 双产物 ok（dist 119.39kB，根 index.js 119418B）。
 - main 保持 0d86568 未动；hide/is_system、五步链、时序乙未动。
 - 下一步：把 recall 与回合双写接进 main 运行时（非阻塞），双写结果回填自检区；隐藏语义待 ADR。
+
+## 三合一实测修复（2026-12-10）
+- 5e65fff：密钥打码 + 供应商预设下拉（自动填 URL/模型，可手改）。
+- dae18a8：总结 both-required 门控（禁 0+N）+ 用户侧三级取数。
+- f03cf59：总结并入同一组装链（去独立槽位）+ 先召回再定 DC + 楼层面板显示召回/总结/双写。
+- 质量门：check 24 文件 / 272 用例绿；build 双产物 ok（含 dexie，index.js 235829B）。
+- main 保持 0d86568；hide/is_system、五步链、时序乙未动。

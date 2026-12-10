@@ -55,4 +55,10 @@ describe('memory-store 双写（内存回退）', () => {
   it('rowToCandidateText 按表取关键字段', () => {
     expect(rowToCandidateText(row('w1'))).toContain('破庙');
   });
+  it('向量缓存可写可读（vecs 表/内存回退对齐）', async () => {
+    const s = createMemoryStore();
+    expect(await s.getVectorCache('m|hi')).toBeNull();
+    await s.putVectorCache('m|hi', [0.5, 0.25]);
+    expect(await s.getVectorCache('m|hi')).toEqual([0.5, 0.25]);
+  });
 });

@@ -332,6 +332,8 @@ export function startStorytellerBridge(
           {
             loadStructured: () => getMemoryStore().loadStructuredCandidates(),
             loadRecentRounds: (n) => getMemoryStore().getRecentRounds(n),
+            getCachedVector: (k) => getMemoryStore().getVectorCache(k),
+            putCachedVector: (k, v) => getMemoryStore().putVectorCache(k, v),
           },
         );
       } catch {

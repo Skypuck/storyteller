@@ -57,4 +57,33 @@ describe('recall-service 编排', () => {
     });
     expect(ctx).toEqual([]);
   });
+  it('缓存命中即免网络（embed 不被调用）', async () => {
+    let embedCalls = 0;
+    const ctx = await buildRecallContext(
+      '破庙夜战',
+      { ...baseCfg, vector: { url: 'https://gw.example/emb', apiKey: '', model: 'm', enabled: true } },
+      {
+        ...deps,
+        embed: async () => {
+          embedCalls++;
+          return null;
+        },
+        getCachedVector: async () => [1, 0],
+      },
+    );
+    expect(embedCalls).toBe(0);
+    expect(ctx.length).toBeGreaterThan(0);
+  });
+  it('embedding 慢于 5s 独立超时即回退确定性（不拖清洗）', async () => {
+    const ctx = await buildRecallContext(
+      '破庙夜战',
+      { ...baseCfg, vector: { url: 'https://gw.example/emb', apiKey: '', model: 'm', enabled: true } },
+      {
+        ...deps,
+        embed: () => new Promise(() => undefined), // 永不返回
+        getCachedVector: async () => null,
+      },
+    );
+    expect(ctx.length).toBeGreaterThan(0);
+  }, 8000);
 });

@@ -35,17 +35,24 @@ interface RowsRow {
   id: string;
   row: MemoryTableRow;
 }
+interface VecsRow {
+  key: string;
+  vec: number[];
+  at: number;
+}
 
 class StorytellerMemoryDb extends Dexie {
   rounds!: Table<RoundsRow, number>;
   wikis!: Table<WiksRow, string>;
   rows!: Table<RowsRow, string>;
+  vecs!: Table<VecsRow, string>;
   constructor() {
     super('storyteller-memory');
     this.version(1).stores({
       rounds: '++id, round',
       wikis: 'heading',
       rows: 'id',
+      vecs: 'key',
     });
   }
 }
@@ -80,6 +87,9 @@ export interface MemoryStore {
   getRecentRounds(n: number): Promise<RoundLog[]>;
   saveStructured(write: RoundWrite): Promise<boolean>;
   loadStructuredCandidates(): Promise<RecallCandidate[]>;
+  /** 向量缓存（清洗前先读，命中即免网络；与 Dexie vecs 表对齐）。 */
+  getVectorCache(key: string): Promise<number[] | null>;
+  putVectorCache(key: string, vec: number[]): Promise<void>;
 }
 
 export function createMemoryStore(): MemoryStore {
@@ -87,6 +97,7 @@ export function createMemoryStore(): MemoryStore {
   const memRounds: RoundLog[] = [];
   const memWikis = new Map<string, WikiEntry>();
   const memRows = new Map<string, MemoryTableRow>();
+  const memVecs = new Map<string, number[]>();
   let memRoundSeq = 0;
   let db: StorytellerMemoryDb | null = null;
   let dbFailed = false;
@@ -236,6 +247,33 @@ export function createMemoryStore(): MemoryStore {
       } catch {
         return [];
       }
+    },
+
+    async getVectorCache(key: string): Promise<number[] | null> {
+      try {
+        const d = getDb();
+        if (d) {
+          const hit = await d.vecs.get(key);
+          return hit && Array.isArray(hit.vec) && hit.vec.length > 0 ? hit.vec : null;
+        }
+      } catch {
+        dbFailed = true;
+      }
+      return memVecs.get(key) ?? null;
+    },
+
+    async putVectorCache(key: string, vec: number[]): Promise<void> {
+      try {
+        if (!Array.isArray(vec) || vec.length === 0) return;
+        const d = getDb();
+        if (d) {
+          await d.vecs.put({ key, vec, at: Date.now() });
+          return;
+        }
+      } catch {
+        dbFailed = true;
+      }
+      memVecs.set(key, vec);
     },
   };
 }

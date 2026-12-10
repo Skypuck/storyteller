@@ -26,7 +26,29 @@ export interface RecallServiceConfig {
 export interface RecallServiceDeps {
   loadStructured: () => Promise<RecallCandidate[]>;
   loadRecentRounds: (n: number) => Promise<Array<{ round: number; userText: string; aiText: string; summaryText: string }>>;
-  embed?: (endpoint: VectorEndpoint, input: string[]) => Promise<number[][] | null>;
+  embed?: (endpoint: VectorEndpoint, input: string[], options?: { timeoutMs?: number }) => Promise<number[][] | null>;
+  /** 向量缓存（清洗前先读；命中即免网络）。 */
+  getCachedVector?: (key: string) => Promise<number[] | null>;
+  putCachedVector?: (key: string, vec: number[]) => Promise<void>;
+}
+
+/** 召回内 embedding 独立短超时（≤5s；不占用清洗的 15s 预算）。 */
+export const RECALL_EMBED_TIMEOUT_MS = 5000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
 }
 
 const TABLE_OF_ROUND = 'story_tracker' as const;
@@ -88,7 +110,23 @@ export async function buildRecallContext(
         const all = [...dual.tables, ...dual.wikis];
         if (all.length > 0) {
           const embed = deps.embed ?? fetchEmbeddings;
-          const vecs = await embed(v, [rawInput, ...all.map((h) => h.snippet)]);
+          const texts = [rawInput, ...all.map((h) => h.snippet)];
+          const keys = texts.map((t) => v.model.trim() + '|' + t);
+          // ① 先读缓存（清洗前，免网络）
+          let vecs: number[][] | null = null;
+          const cached = await Promise.all(keys.map((k) => (deps.getCachedVector ? deps.getCachedVector(k) : Promise.resolve(null))));
+          if (cached.every((c): c is number[] => Array.isArray(c) && c.length > 0)) {
+            vecs = cached;
+          } else {
+            // ② 未命中才请求，独立 5s 超时；成功回填缓存
+            vecs = await withTimeout(embed(v, texts, { timeoutMs: RECALL_EMBED_TIMEOUT_MS }), RECALL_EMBED_TIMEOUT_MS + 500);
+            if (vecs && deps.putCachedVector) {
+              for (let i = 0; i < vecs.length && i < keys.length; i++) {
+                const vec = vecs[i];
+                if (Array.isArray(vec) && vec.length > 0) void deps.putCachedVector(keys[i] as string, vec);
+              }
+            }
+          }
           if (vecs && vecs.length === all.length + 1 && vecs[0]) {
             const re = reorderByVector(dual.tables, dual.wikis, vecs[0] as number[], vecs.slice(1) as number[][]);
             return formatRecallContext(re);
